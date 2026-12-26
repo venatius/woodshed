@@ -1,21 +1,25 @@
+![Woodshed: hear a song, play its guitar part](docs/images/cover.png)
+
 # Woodshed
 
 **Woodshed learns a song the way a guitarist does: it listens, works out where your hands go, and tells you when it isn't sure.**
 
-For guitarists who love a song but don't know the notes. Woodshed turns a recording into one playable electric guitar part, with tab, chords, strumming, picking and lyrics in time with the music. Everything runs on an ordinary laptop, with no cloud AI service and no Nvidia graphics card.
+For guitarists who love a song but don't know the notes. Give it a recording and it writes one playable electric guitar part, with tab, chords, strumming, picking and lyrics in time with the music. It runs on an ordinary laptop, with no cloud AI service.
 
-![Woodshed playing along: the tab, chord, picking hand and fretboard move with the song](docs/images/playing.gif)
+![The tab lights up in time with the song, the fretboard and chord show where each hand goes, then the whole app plays along](docs/images/demo.webp)
 
-- **One part for one guitarist.** Records layer two or three guitars. Where a lead plays, Woodshed follows it and keeps the chords the same hand can reach. Where the song is strummed or picked, the full part stays. The other guitars are one click away.
-- **Both hands.** A live fretboard shows where the fretting hand goes. Beside it are the chord you are holding, the next one, and what the picking hand does in each bar.
-- **Honest about doubt.** Notes it is less sure of are in brackets, and bars to check by ear are marked.
-- **Built for practice.** Loop a section, slow it down without changing the pitch, build the speed back up, and turn any instrument in the record up or down.
+## What it does
 
-![Home page](docs/images/home.jpg)
+![Close-ups of the tab, the chord panel and the fretboard, each in a different guitar colour](docs/images/features.webp)
 
-The pictures show a two-guitar recording from GuitarSet by Xi, Bittner, Pauwels, Ye and Bello, mixed together and used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+| Feature | What you get |
+|---|---|
+| **One part for one guitarist** | Records layer two or three guitars. Where a lead plays, Woodshed follows it and keeps the chords the same hand can reach. Where the song is strummed or picked, the full part stays. The other guitars are one click away. |
+| **Both hands** | A live fretboard shows where the fretting hand goes. Beside it are the chord you are holding, the next one, and what the picking hand does in each bar. |
+| **Honest about doubt** | Notes it is less sure of are in brackets, and bars to check by ear are marked. |
+| **Built for practice** | Loop a section, slow it down without changing the pitch, build the speed back up, and turn any instrument in the record up or down. |
 
-![Fingerstyle view: bass, tune and chords arranged for one guitar](docs/images/fingerstyle.jpg)
+[How accurate is it?](#how-accurate-is-it) · [Use it](#use-it) · [How it works](#how-it-works) · [Limits](#what-it-cannot-do-well) · [Set it up](docs/SETUP.md)
 
 ## How accurate is it?
 
@@ -109,6 +113,7 @@ This is a personal project. No songs, lyrics or model weights are in this reposi
 - **Neck finder weights, not included:** they come from [Guitar-Analyzer](https://github.com/MaksymMaryniuk/Guitar-Analyzer), which says MIT. They were trained with Ultralytics YOLO, and Ultralytics says models made with it fall under AGPL-3.0 unless you buy a licence. Treat them as AGPL-3.0.
 - **Separation weights, not included:** no licence is stated, so check before using them for anything else.
 - **Test recordings, not included:** GuitarSet is CC BY 4.0.
+- **Pictures on this page:** they show recordings from GuitarSet by Xi, Bittner, Pauwels, Ye and Bello, with two guitars mixed together, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Another computer
 
