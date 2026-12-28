@@ -1,0 +1,158 @@
+import {app, api, h, toast, theme, popover, closePop, store, swap, DEMO} from './app.js'
+import {icon} from './icons.js'
+import {stage} from './strings.js'
+import {finishOf, wear} from './finish.js'
+
+const mins = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : ''
+const sure = r => !r.bars ? '' : r.unsure > r.bars / 2 ? 'Rough draft, check by ear' : r.unsure ? `${r.unsure} of ${r.bars} bars to check by ear` : 'Every bar heard clearly'
+const WORK = ['working', 'queued', 'fetching']
+// A song with no picture gets six strings in its guitar finish.
+const strung = id => { const [, d] = finishOf(id), i = document.createElement('i'); i.className = 'strung'; i.style.setProperty('--c', d); i.append(...Array.from({length: 6}, () => document.createElement('b'))); return i }
+export const art = (s, cls = 'art') => h('div', {class: cls}, s.youtube ? h('img', {src: `https://i.ytimg.com/vi/${s.youtube}/mqdefault.jpg`, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.remove()}) : strung(s.id))
+const left = s => s >= 90 ? `about ${Math.round(s / 60)} min left` : `about ${Math.max(5, Math.round(s / 5) * 5)} seconds left`
+
+const head = page => {
+  const mark = document.createElement('span'); mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 6h20M2 18h20"/><path d="M2 12q5-6 10 0t10 0" stroke-width="2.2"/></svg>'
+  const tb = h('button', {class: 'ico', 'aria-label': 'Light or dark', onclick: () => { theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); face() }}), face = () => tb.replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'))
+  face()
+  return h('header', {class: 'nav'}, h('a', {href: '#/', class: 'brand'}, mark.firstChild, 'Woodshed'),
+    h('nav', {}, h('a', {href: '#/progress', 'aria-current': page === 'progress' ? 'page' : null}, 'Accuracy'), tb))
+}
+
+const credit = () => h('section', {class: 'about wrap'}, h('h2', {}, 'About these recordings'),
+  h('p', {class: 'hint'}, 'They come from ', h('a', {href: 'https://guitarset.weebly.com/'}, 'GuitarSet'), ' by Xi, Bittner, Pauwels, Ye and Bello, used under ', h('a', {href: 'https://creativecommons.org/licenses/by/4.0/'}, 'CC BY 4.0'), '. For each one, a player’s chords and solo were mixed together, cut to the same length, and passed through Woodshed’s instrument separation. They hold only guitar, so there are no lyrics and no other instruments to turn up or down.'),
+  h('p', {class: 'hint'}, 'Style and key in the names are GuitarSet’s. The tab, chords and key in the player are what Woodshed heard, mistakes included. The tuning starts at standard with no capo, which is how they were played.'),
+  h('p', {class: 'hint'}, 'Changes you make last until you close or reload the page. Licences: ', ...[['Instrument-Sans-OFL', 'Instrument Sans'], ['Lucide-ISC', 'Lucide icons'], ['Signalsmith-Stretch-MIT', 'Signalsmith Stretch']].flatMap(([f, n], i) => [i ? ', ' : '', h('a', {href: `licenses/${f}.txt`}, n)]), '.'))
+
+export async function library() {
+  document.title = 'Woodshed'
+  let timer, dead = false, strings
+  const input = h('input', {type: 'text', placeholder: 'YouTube link, Spotify link or song name', 'aria-label': 'Song link or name', autocomplete: 'off', spellcheck: 'false'})
+  const go = h('button', {class: 'btn main'}, 'Get the tab')
+  const file = h('input', {type: 'file', accept: 'audio/*,video/*', hidden: true, onchange: () => file.files[0] && send(file.files[0])})
+  const err = h('p', {class: 'hint err', role: 'alert', hidden: true}), picks = h('div', {class: 'picks in', hidden: true}), list = h('section', {class: 'list wrap'})
+  const fail = m => { err.textContent = m; err.hidden = !m }
+  const busy = b => { go.disabled = b; go.textContent = b ? 'Looking' : 'Get the tab' }
+  async function add(youtube, title) {
+    const r = await api('/songs', 'POST', {youtube, title: title || ''})
+    picks.hidden = true; input.value = ''
+    if (r.existing) location.hash = '#/song/' + r.id
+    else { toast('Listening. You can open the first draft as soon as it is ready.'); refresh().then(() => list.scrollIntoView({behavior: 'smooth', block: 'nearest'})) }
+  }
+  async function submit(e) {
+    e.preventDefault(); fail(''); picks.hidden = true
+    if (!input.value.trim()) return input.focus()
+    busy(true)
+    try {
+      const r = await api('/resolve', 'POST', {text: input.value})
+      if (r.kind === 'youtube') await add(r.id)
+      else if (r.kind === 'choose') {
+        if (!r.options.length) throw new Error('No recordings found. Try adding the artist name.')
+        picks.replaceChildren(h('p', {class: 'hint'}, `Which recording of “${r.query}”? The studio version is easiest to hear.`),
+          ...r.options.map(o => h('button', {class: 'pick', onclick: () => add(o.id, o.title).catch(x => fail(x.message))}, h('img', {src: o.thumb, alt: '', loading: 'lazy'}), h('span', {}, o.title, h('small', {}, o.channel)), h('span', {class: 'num meta'}, mins(o.duration)))))
+        picks.hidden = false
+      } else throw new Error('Drop the file onto this page instead of pasting its path.')
+    } catch (x) { fail(x.message) }
+    busy(false)
+  }
+  async function send(f) {
+    fail(''); const d = new FormData(); d.append('file', f); toast('Reading ' + f.name)
+    try { const r = await api('/upload', 'POST', d); if (r.existing) location.hash = '#/song/' + r.id; else refresh() } catch (x) { fail(x.message) }
+    file.value = ''
+  }
+  function progress(st) {
+    const n = st.steps || 7, k = (st.step || 1) - 1, part = st.state === 'queued' ? 0 : st.of ? st.done / st.of : .5
+    return h('div', {class: 'steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': n, 'aria-valuenow': k}, ...Array.from({length: n}, (_, i) => h('i', {style: `--f:${i < k ? 1 : i === k ? part : 0}`})))
+  }
+  function row(s, i) {
+    const st = s.status || {}, work = WORK.includes(st.state), [, rd, rl] = finishOf(s.id)
+    const eta = st.eta ?? st.left, label = st.state === 'queued' ? 'Waiting its turn' : st.state === 'fetching' ? 'Getting the audio' : (s.draft ? 'Draft ready, still improving' : st.label) + (eta ? `, ${left(eta)}` : '')
+    const mid = work ? h('div', {class: 'meta state num'}, label, progress(st))
+      : st.state === 'failed' && !s.ready ? h('div', {class: 'meta state'}, h('span', {class: 'err'}, st.error || 'That did not work.'), ' ', h('button', {class: 'link', onclick: () => api(`/songs/${s.id}/retry`, 'POST').then(refresh, x => toast(x.message))}, 'Try again'))
+        : h('div', {class: 'meta state num'}, s.draft ? ['Only the quick draft is ready. The full listen stopped early. ', h('button', {class: 'link', onclick: () => api(`/songs/${s.id}/retry`, 'POST').then(refresh, x => toast(x.message))}, 'Try again')] : st.state === 'failed' ? 'The last listen did not finish. This is the earlier version.' : sure(s))
+    const pic = art(s)
+    const open = () => { document.querySelectorAll('.art').forEach(a => a.style.viewTransitionName = ''); pic.style.viewTransitionName = 'art'; location.hash = '#/song/' + s.id }
+    return h('div', {class: 'row in' + (s.ready ? ' ready' : ''), style: `--rd:${rd};--rl:${rl};--k:${Math.min(i, 6)}`}, pic,
+      h('div', {style: 'min-width:0'}, s.ready ? h('button', {class: 't', onclick: open}, s.title) : h('span', {class: 't', style: 'display:block'}, s.title), h('small', {}, s.artist || (s.ready ? '' : 'New song'))), mid,
+      h('div', {class: 'meta hide num'}, s.tuning ? h('span', {}, `${s.tuning}${s.capo ? `, capo ${s.capo}` : ''}`, h('br'), `${s.key}, ${Math.round(s.bpm)} bpm`) : mins(s.duration)),
+      DEMO ? null : h('button', {class: 'ico', 'aria-label': 'Remove ' + s.title, onclick: e => popover(e.currentTarget, [h('h3', {}, 'Remove this song?'), h('p', {}, 'It moves to the trash folder inside Woodshed’s data folder, with your fixes.'),
+        h('div', {class: 'foot'}, h('button', {class: 'btn', onclick: closePop}, 'Keep it'), h('button', {class: 'btn main', onclick: () => { closePop(); api('/songs/' + s.id, 'DELETE').then(refresh, x => toast(x.message)) }}, 'Remove'))])}, icon('trash')))
+  }
+  let shown = '', offline = false, first = true
+  async function refresh() {
+    clearTimeout(timer); if (dead) return
+    try {
+      const s = await api('/songs'), sig = JSON.stringify(s)
+      if (offline) { offline = false; fail('') }
+      if (sig !== shown) {
+        shown = sig; paint(s)
+        if (!first) list.querySelectorAll('.in').forEach(e => e.classList.remove('in'))
+        if (first) { const l = store.get('last', {}), x = s.find(q => q.ready && q.id === l.id) || s.find(q => q.ready); demo(x); if (x) resume(x, x.id === l.id ? l : {}) }
+        first = false
+      }
+      timer = setTimeout(refresh, s.some(x => WORK.includes(x.status?.state)) ? 1500 : 8000)
+    } catch (x) { offline = true; fail(x.message); timer = setTimeout(refresh, 4000) }
+  }
+  // Only the rows that changed are replaced, and the one in use keeps its place, so nothing slips from under a click or a Tab.
+  const rows = new Map(), title = h('h2', {}, DEMO ? 'Demo recordings' : 'Your songs'), none = h('p', {class: 'hint'}, 'Your songs appear here once they have been listened to.')
+  function paint(s) {
+    const next = s.map((x, i) => {
+      const sig = JSON.stringify(x), core = JSON.stringify({...x, status: 0, draft: 0}), old = rows.get(x.id)
+      if (old?.sig === sig) return old.e
+      const e = row(x, i)
+      if (old) {
+        const at = [...old.e.querySelectorAll('button')].indexOf(document.activeElement)
+        const a = old.e.querySelector('.state'), b = e.querySelector('.state')
+        if (old.core === core && a && b) { a.replaceWith(b); old.sig = sig; return old.e }     // only its progress moved
+        old.e.replaceWith(e); if (at >= 0) e.querySelectorAll('button')[at]?.focus()
+      }
+      rows.set(x.id, {sig, core, e}); return e
+    })
+    for (const k of [...rows.keys()]) if (!s.some(x => x.id === k)) rows.delete(k)
+    const want = [title, ...(next.length ? next : [none])]
+    if (want.length !== list.children.length || want.some((e, i) => list.children[i] !== e)) list.replaceChildren(...want)
+  }
+  const again = h('div', {class: 'again'})
+  const cv = h('canvas', {'aria-hidden': 'true'}), cap = h('div', {class: 'cap wrap'})
+  // The song practised last, one click away from the bar it was left at.
+  function resume(s, l) {
+    const pic = art(s, 'art big')
+    again.replaceChildren(h('a', {class: 'card in', style: '--k:2', href: '#/song/' + s.id, onclick: () => { document.querySelectorAll('.art').forEach(a => a.style.viewTransitionName = ''); pic.style.viewTransitionName = 'art' }}, pic,
+      h('span', {class: 'line'}, h('span', {}, h('b', {}, s.title), h('small', {class: 'num'}, l.bar > 1 ? `Continue at ${l.section ? l.section.toLowerCase() + ', ' : ''}bar ${l.bar}` : 'Start from the top')), icon('arrow'))))
+  }
+  async function demo(s) {
+    let song = null
+    if (s) { wear(s.id); song = await api('/songs/' + s.id).catch(() => null) }
+    if (dead) return
+    const riff = song && strings.play(song)
+    cap.replaceChildren(h('span', {}, riff ? `${song.title}, ${riff.section.toLowerCase() || 'bar ' + riff.bar}` : 'Six strings, waiting for a song'), h('span', {}, 'Hold and drag across the strings to strum'))
+  }
+  const root = h('div', {class: 'home'}, head(), h('main', {}, h('section', {class: 'hero'}, h('div', {class: 'wrap split'}, h('div', {},
+    h('h1', {class: 'in'}, 'Hear a song, play its guitar part'),
+    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'This is a demo. Open a recording and use the real player: tab, neck, chords, fingerstyle, loop and speed. Adding your own songs needs the full version of Woodshed, which runs on a computer.'), err]
+      : [h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
+        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), again), h('div', {class: 'wrap'}, picks),
+    h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list, DEMO && credit()))
+  const over = e => { e.preventDefault(); root.classList.add('drag') }, out = e => { if (!e.relatedTarget) root.classList.remove('drag') }
+  const drop = e => { e.preventDefault(); root.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) send(f) }
+  if (!DEMO) addEventListener('dragover', over), addEventListener('dragleave', out), addEventListener('drop', drop)
+  await swap(root); strings = stage(cv); refresh()
+  return () => { dead = true; strings?.close(); clearTimeout(timer); removeEventListener('dragover', over); removeEventListener('dragleave', out); removeEventListener('drop', drop) }
+}
+
+export async function progressPage(here = () => true) {
+  document.title = 'Accuracy, Woodshed'
+  const r = await api('/progress').catch(x => ({error: x.message}))
+  if (!here()) return
+  if (r.error) { swap(h('div', {class: 'home'}, head('progress'), h('p', {class: 'wrap err'}, r.error))); return }
+  const pct = v => v == null ? '' : Math.round(v * 100) + '%'
+  const names = {note: 'Notes moved or removed', missed: 'Notes added', chord: 'Chords renamed', shape: 'Chord shapes chosen', setup: 'Tuning or capo changed'}
+  const fixes = Object.entries(r.corrections)
+  await swap(h('div', {class: 'home'}, head('progress'), h('main', {class: 'wrap prog'}, h('h1', {}, 'How accurate it is'),
+    h('section', {}, h('h2', {}, 'Test scores'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Measured on GuitarSet, real guitar recordings where the right string and fret of every note is known. These are clean recordings of one guitar with the tuning already set, so full songs, and songs where the capo is guessed wrong, score lower.'),
+      r.bench.length ? h('table', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What changed'), h('th', {class: 'n'}, 'Right notes'), h('th', {class: 'n'}, 'Right string and fret')),
+        ...r.bench.map(b => h('tr', {}, h('td', {class: 'num'}, b.date), h('td', {}, b.note), h('td', {class: 'n'}, pct(b.notes)), h('td', {class: 'n'}, pct(b.fretting))))) : h('p', {class: 'hint'}, 'No test runs yet.')),
+    ...(DEMO ? [] : [h('section', {}, h('h2', {}, 'What you have taught it'), fixes.length ? h('table', {}, ...fixes.map(([k, v]) => h('tr', {}, h('td', {}, names[k] || k), h('td', {class: 'n'}, v)))) : h('p', {class: 'hint'}, 'No fixes yet. Click any note or chord in a song to correct it.')),
+    h('section', {}, h('h2', {}, 'Suggested upgrades'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Woodshed never changes its own code. Copy a suggestion if you want it made.'),
+      ...(r.suggestions.length ? r.suggestions.map(t => h('div', {class: 'tip'}, h('b', {}, t.title), h('span', {}, t.why), h('button', {class: 'btn', onclick: () => navigator.clipboard.writeText(`${t.title}. ${t.why} ${t.change} Keep the change only if the test score goes up.`).then(() => toast('Copied'))}, 'Copy suggestion'))) : [h('p', {class: 'hint'}, 'None yet. They appear once your fixes show a pattern.')]))]))))
+}
