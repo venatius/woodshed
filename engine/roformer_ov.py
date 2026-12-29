@@ -98,8 +98,8 @@ class Runner:
 CHUNK = 589312   # 1152 frames. The model was trained on 1151, but the graphics chip is over twice as slow unless frames x 62 bands divides by 8
 
 
-def separate(wav, device="GPU", chunk=CHUNK, overlap=0.25, progress=None):
-    """wav: 2 x samples at 44.1 kHz. Returns {stem: 2 x samples}."""
+def separate(wav, device="GPU", chunk=CHUNK, overlap=0.125, progress=None):
+    """wav: 2 x samples at 44.1 kHz. Returns {stem: 2 x samples}. An overlap of 0.25 took longer and scored no better (tests/bench_band.py)."""
     run = Runner(chunk, device)
     n = wav.shape[1]
     step = int(chunk * (1 - overlap))

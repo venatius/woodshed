@@ -1,12 +1,12 @@
-![Woodshed: hear a song, play its guitar part](docs/images/cover.png)
+[![Woodshed: hear a song, play its guitar part](docs/images/cover.png)](https://venatius.github.io/woodshed/)
+
+**[Try the demo in your browser](https://venatius.github.io/woodshed/)**: four recordings in the real player, nothing to install.
 
 # Woodshed
 
 **Woodshed learns a song the way a guitarist does: it listens, works out where your hands go, and tells you when it isn't sure.**
 
 For guitarists who love a song but don't know the notes. Give it a recording and it writes one playable electric guitar part, with tab, chords, strumming, picking and lyrics in time with the music. It runs on an ordinary laptop, with no cloud AI service.
-
-**[Try the demo in your browser](https://venatius.github.io/woodshed/)**: four recordings in the real player, nothing to install.
 
 ![The tab lights up in time with the song, the fretboard and chord show where each hand goes, then the whole app plays along](docs/images/demo.webp)
 
@@ -30,10 +30,17 @@ Tested on [GuitarSet](https://guitarset.weebly.com/), recordings where every not
 | One guitar, ten recordings | Score (F1, out of 1) |
 |---|---|
 | Right note, within 50 ms | 0.90 |
-| Right note on the right string and fret, with the tuning set by you | 0.82 |
-| Right note on the right string and fret, with the tuning guessed | 0.68 |
+| Right note on the right string and fret, with the tuning set by you | 0.83 |
+| Right note on the right string and fret, with the tuning guessed | 0.69 |
 
 The last two differ because a wrong guess of the tuning or capo (2 of the 10 recordings) moves every note to other frets, even though the notes are right. Setting the tuning and capo in the Tuning panel fixes that.
+
+| The same kind of recording with a band around it, eleven recordings | Right note, within 50 ms |
+|---|---|
+| Guitar alone | 0.93 |
+| Guitar mixed with drums, bass and the rest of a band, then separated again | 0.92 |
+
+The band is mixed in from other songs, so it does not play along with the guitar. That makes this a test of the separation, not of a real record. A real one, with distortion and layered guitars, is harder and has not been scored.
 
 | Two guitars at once, four recordings | Share of its notes in the tab |
 |---|---|
@@ -41,7 +48,7 @@ The last two differ because a wrong guess of the tuning or capo (2 of the 10 rec
 | Lead guitar, kept in the one-guitar part | 66% |
 | Backing guitar, kept in the one-guitar part | 45% (one player cannot play both) |
 
-With only four two-guitar recordings, treat those shares as rough: the lead kept ranged from 52% to 92%. All of these are clean recordings with no band. A full band is harder, so expect more mistakes on real songs. Run `tests/bench_app.py` and `tests/bench_app.py two` to repeat the tests.
+With only four two-guitar recordings, treat those shares as rough: the lead kept ranged from 52% to 92%. These four are clean recordings with no band. Expect more mistakes on real songs. Run `tests/bench_app.py`, `tests/bench_app.py two` and `tests/bench_band.py` to repeat the tests.
 
 ## Use it
 
@@ -53,6 +60,7 @@ With only four two-guitar recordings, treat those shares as rough: the lead kept
 |---|---|
 | Guitar part | The record's guitars as one playable part: picking, strums, bends, slides and hammer-ons |
 | Fingerstyle | Bass, tune and chords arranged for one guitar |
+| Easy or Full | Easy keeps the beat and the shape of the part, with fewer notes and simpler chords |
 | Chords | Lyrics with chords above the words and the strum pattern for each section |
 
 **How sure it is:** plain numbers were heard clearly. Numbers in brackets, and bars with a wavy pencil line, need checking by ear. Thin strum arrows are suggested from the rhythm; thick ones were heard.
@@ -105,6 +113,7 @@ Code is here. Python, models, songs and test recordings are in `%USERPROFILE%\.w
 & "$HOME\.woodshed\venv\Scripts\python.exe" -m pytest -q tests
 & "$HOME\.woodshed\venv\Scripts\python.exe" tests/bench_app.py --save "what changed"
 & "$HOME\.woodshed\venv\Scripts\python.exe" tests/bench_fretting.py 60 --fit
+node tests/page.mjs
 ```
 
 ## Licences worth knowing

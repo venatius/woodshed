@@ -2,6 +2,7 @@
 from __future__ import annotations
 import contextlib
 import ctypes
+import gzip
 import hashlib
 import json
 import math
@@ -10,16 +11,19 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import imports, ingest, learn, shapes
@@ -222,7 +226,7 @@ def enqueue(sid):
     gone.discard(sid)
     (LIBRARY / sid).mkdir(parents=True, exist_ok=True)
     old = jload(LIBRARY / sid / "status.json", {})
-    jsave(LIBRARY / sid / "status.json", {**old, "state": "queued", "error": None, "at": time.time()})
+    jsave(LIBRARY / sid / "status.json", {**old, "state": "queued", "error": None, "sides": False, "at": time.time()})
     jobs.put(sid)
 
 
@@ -242,6 +246,8 @@ def boot():
                                     "Stopped when Woodshed was closed. Finished steps are kept.")
             elif not ready and s.get("state") != "failed":      # without this the page would offer no way on
                 Song(d.name).status("failed", "failed", "A saved file was damaged. Try again to rebuild this song.")
+            elif ready and s.get("sides"):       # only the left and right guitars were still being written
+                jobs.put(d.name)
             if video_busy(d):
                 jsave(d / "video" / "status.json", {"state": "failed", "error": "Stopped when Woodshed was closed."})
         except Exception:                       # one song in trouble must not stop the app
@@ -393,9 +399,47 @@ def upload(file: UploadFile = File(...)):
     return {"id": sid}
 
 
+packed: dict = {}                   # the last few songs opened, ready to send
+
+
+def stamp(d):
+    """Changes whenever the song or its draft state does."""
+    try:
+        s = (d / "song.json").stat()
+    except OSError:
+        return None
+    return s.st_mtime_ns, s.st_size, is_draft(d), (d / "fixes.json.broken").exists(), VERSION
+
+
+def pack(x):
+    """A song is several megabytes. FastAPI checks every value in it again before sending, which took over a second."""
+    return gzip.compress(json.dumps(x, ensure_ascii=False, separators=(",", ":"), default=lambda o: o.item()).encode("utf8", "replace"), 3)
+
+
+def send(body, request):
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(body, media_type="application/json", headers={"Content-Encoding": "gzip"})
+    return Response(gzip.decompress(body), media_type="application/json")
+
+
 @app.get("/api/songs/{sid}")
-def song(sid: str):
+def song(sid: str, request: Request):
     d = folder(sid)
+    was = stamp(d)
+    if was and (had := packed.get(sid)) and had[0] == was:
+        return send(had[1], request)
+    s = opened(sid, d)
+    body = pack(s)
+    # Not kept if it changed meanwhile, carries a one-time notice, or could still be brought up to date.
+    if was and was == stamp(d) and "notice" not in s and s.get("version", 0) >= VERSION:
+        packed.pop(sid, None)
+        packed[sid] = (was, body)
+        while len(packed) > 8:
+            packed.pop(next(iter(packed)), None)
+    return send(body, request)
+
+
+def opened(sid, d):
     try:
         s = jload(d / "song.json")
     except ValueError:                                  # damaged in the middle, which the quick look at the start misses
@@ -452,7 +496,7 @@ def meta(sid: str, title: str = Body(embed=True), artist: str = Body(embed=True)
 
 
 @app.post("/api/songs/{sid}/fix")
-def fix(sid: str, body: dict = Body(...)):
+def fix(sid: str, request: Request, body: dict = Body(...)):
     """Save one correction and rebuild the tab. The last 200 states are kept for undo."""
     d = folder(sid)
     if not (d / "song.json").exists():
@@ -490,7 +534,7 @@ def fix(sid: str, body: dict = Body(...)):
         jsave(d / "undo.json", hist)
         jsave(d / "fixes.json", fx)
         save(sid, out)
-    return out
+    return send(pack(out), request)
 
 
 def check_placed(body, out):
@@ -572,7 +616,6 @@ def video_get(sid: str, link: str = Body("", embed=True)):
 
 @app.get("/api/songs/{sid}/video/frame")
 def video_frame(sid: str, t: float = 0, corners: str = ""):
-    from fastapi import Response
     from . import watch
     import cv2
     p = folder(sid) / "video" / "clip.mp4"
@@ -655,12 +698,67 @@ def audio(sid: str, stem: str):
     return FileResponse(p, media_type="audio/ogg", headers={"Cache-Control": "no-cache"})
 
 
+STEMS = ("guitar", "vocals", "bass", "drums", "rest")
+unpack = ThreadPoolExecutor(5)
+
+
+def cut(path, at, n, width):
+    """n frames from frame `at`, silence past the end. Opus needs a short run-up to sound the same as in one go."""
+    import soundfile as sf
+    with sf.SoundFile(str(path)) as f:
+        run = min(at, 9600)
+        got = np.zeros((0, f.channels), "float32")
+        if at < f.frames:
+            f.seek(at - run)
+            got = f.read(n + run, dtype="float32", always_2d=True)[run:]
+        y = np.zeros((width, n), "int16")
+        k = len(got)
+        y[:, :k] = np.clip((got.T[[0, -1]] if width == 2 else got.mean(1)[None]) * 16384, -32768, 32767)      # half level: loud mixes go past full scale
+        return y
+
+
+@app.get("/audio/{sid}/piece")
+def piece(sid: str, at: float = 0, seconds: float = 12, only: str = ""):
+    """A few seconds of every instrument, already unpacked, so the page can play without reading whole files first."""
+    import soundfile as sf
+    web = folder(sid) / "web"
+    want = STEMS if not only else (only,)
+    if not set(want) <= set(STEMS) or not (0 <= at < 36000 and 0 < seconds <= 30):
+        raise HTTPException(404)
+    if not all((web / f"{s}.ogg").exists() for s in want):
+        raise HTTPException(404, "Audio not ready.")
+    long = min(i.frames for i in (sf.info(str(web / f"{s}.ogg")) for s in want))
+    a = round(at * 48000)
+    n = max(0, min(round(seconds * 48000), long - a))
+    got = list(unpack.map(lambda s: cut(web / f"{s}.ogg", a, n, 2 if s in ("guitar", "rest") else 1), want))
+    y = np.concatenate(got)
+    return Response(y.tobytes(), media_type="application/octet-stream",
+                    headers={"X-Channels": str(len(y)), "X-Seconds": f"{long / 48000:.4f}", "Cache-Control": "no-store"})
+
+
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
+
+
+def sockets():
+    """Windows looks for "localhost" at ::1 first and waits a fifth of a second before trying 127.0.0.1, so answer at both."""
+    out = []
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        s = None
+        try:
+            s = socket.socket(family, socket.SOCK_STREAM)
+            s.bind((host, PORT))
+            out.append(s)
+        except OSError:
+            if s:
+                s.close()
+            if family == socket.AF_INET:
+                raise
+    return out
 
 
 def main():
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=sockets())
 
 
 if __name__ == "__main__":

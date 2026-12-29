@@ -19,6 +19,14 @@ WEIGHTS = {
 }
 
 
+# Single-note lines are played differently from chords: less tied to a chord shape, and the hand stays put for longer.
+# Fitted on the solos of GuitarSet players 00-03. On players 04 and 05: 0.672 of the places right before, 0.695 with these.
+LINE = {"travel": 3.36, "open_low": 0.38, "shape": 0.6, "string_jump": 0.42, "cut_ring": 2.8, "barre": 0.23}
+# The easy version stays near the nut and off barres. Fingerstyle keeps the hand still, because the thumb and the tune share it.
+EASY = {"height": 0.34, "barre": 1.3, "stretch": 10.0, "open_high": 0.5, "open_low": 0.0, "travel": 3.6, "home": 0.0}
+SOLO = {"height": 0.09, "travel": 5.0, "open_high": 0.3, "open_low": 0.0}
+
+
 def load_weights():
     p = DATA / "fretting_weights.json"
     w = dict(WEIGHTS)
@@ -200,7 +208,7 @@ def assign(notes, tuning, capo=0, shape_at=None, beam=48, weights=None):
 _done: dict = {}
 
 
-def assign_song(notes, tuning, capo, shape_at, bars=8):
+def assign_song(notes, tuning, capo, shape_at, bars=8, extra=None):
     """assign() in stretches of a few bars, remembering each one, so a single fix does not redo the whole song."""
     chunks, cur, edge = [], [], None
     for g in group(notes):
@@ -211,17 +219,20 @@ def assign_song(notes, tuning, capo, shape_at, bars=8):
             edge = (t // (2 * bars) + 1) * 2 * bars
         cur.append(g)
     sig = lambda n: (n["t"], n["d"], n["midi"], n.get("conf"), n.get("tech"), n.get("lock"), n.get("hint"), n.get("seen"))
+    base = load_weights()
+    w, line = {**base, **(extra or {})}, {**base, **LINE}
     out, before = [], []
     for k, ch in enumerate(chunks):
         ns = [n for g in ch for n in g]
         # The hand comes from somewhere and goes somewhere: keep what was just played, and look a little ahead.
         after = [n for g in (chunks[k + 1][:14] if k + 1 < len(chunks) else []) for n in g]
         every = [*before, *ns, *after]
-        key = (tuple(tuning), capo, len(before), len(ns), tuple(map(sig, every)),
+        single = not extra and sum(len(g) > 2 for g in ch) <= 0.05 * len(ch)
+        key = (tuple(tuning), capo, single, tuple(sorted(extra.items())) if extra else None, len(before), len(ns), tuple(map(sig, every)),
                tuple(shape_at(n["t"]) for n in every) if shape_at else None)
         got = _done.get(key)
         if got is None:
-            res = {(n["t"], n["midi"], n["d"]): (n["string"], n["fret"]) for n in assign(every, tuning, capo, shape_at)}
+            res = {(n["t"], n["midi"], n["d"]): (n["string"], n["fret"]) for n in assign(every, tuning, capo, shape_at, weights=line if single else w)}
             got = [res.get((n["t"], n["midi"], n["d"])) for n in ns]
             if len(_done) > 6000:
                 _done.clear()
@@ -232,10 +243,10 @@ def assign_song(notes, tuning, capo, shape_at, bars=8):
     return out
 
 
-def steady(notes, tuning, capo, shape_at, pull=0.7):
+def steady(notes, tuning, capo, shape_at, pull=0.7, extra=None):
     """Two passes. A riff that comes back should be played the same way, so the second pass leans each note
     towards the place it was put most often between the same neighbours."""
-    first = assign_song(notes, tuning, capo, shape_at)
+    first = assign_song(notes, tuning, capo, shape_at, extra=extra)
     if pull <= 0 or len(first) < 40:
         return first
     gs = group(first)
@@ -256,7 +267,7 @@ def steady(notes, tuning, capo, shape_at, pull=0.7):
             again.append({**n, "hint": (*spot, round(pull * c / tot, 2))})
         else:
             again.append(n)
-    out = assign_song(again, tuning, capo, shape_at)
+    out = assign_song(again, tuning, capo, shape_at, extra=extra)
     for n in out:
         n.pop("hint", None)
     return out

@@ -22,7 +22,9 @@ from engine.config import BENCH, LIBRARY                                        
 
 CLIPS = BENCH / "video"
 # Where the lesson prints its strum letters (x0, x1, y0, y1), the y of fret 1 in its chord diagram, and its capo.
-SCREEN = {"FVdjZYfDuLE": ((708, 1268, 302, 323), 190, 2), "gp1cdMX5Slo": ((270, 1280, 632, 672), 77, 0)}
+# They are in mine.json beside the clips, with the song each clip belongs to, because the songs are private.
+MINE = json.loads((CLIPS / "mine.json").read_text(encoding="utf8")) if (CLIPS / "mine.json").exists() else {}
+SCREEN = MINE.get("screen", {})
 
 
 def truth(vid):
@@ -74,7 +76,7 @@ def truth(vid):
     return got
 
 
-SONGS = {"FVdjZYfDuLE": "yt-FVdjZYfDuLE", "QfZHEJ5HwZ8": "yt-QfZHEJ5HwZ8", "7sgEqxHCtAs": "yt-b8-tXG8KrWs"}
+SONGS = MINE.get("songs", {})
 
 
 def copy_song(vid, sid):
@@ -123,7 +125,7 @@ def check_strokes(vid, strokes, lag):
 
 if __name__ == "__main__":
     import librosa
-    for v in sys.argv[1:] or [*SONGS, "gp1cdMX5Slo", "jU5rZqM_f6o"]:
+    for v in sys.argv[1:] or [*SONGS, *MINE.get("others", [])]:
         t0 = time.time()
         if v in SONGS:
             new = copy_song(v, SONGS[v])

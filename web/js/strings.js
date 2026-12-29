@@ -58,9 +58,10 @@ export function ping(midi, gain = .16) {
 }
 
 const NAMES = 24
+export const REST = 1.2                               // seconds of quiet before the few bars come round again
 /** The home page's strings. They play a few bars from the user's own song, and can be strummed. */
 export function stage(cv) {
-  let song = null, riff = null
+  let song = null, riff = null, follow = null, ontime = null
   const S = Array.from({length: 6}, (_, i) => new Str(i)), hits = []
   let raf, dead = false, t0 = performance.now() / 1000, k = 0, last = null, shape = null, seen = true, css = {}
   const clock = () => performance.now() / 1000
@@ -79,12 +80,13 @@ export function stage(cv) {
   function tick() {
     raf = 0; if (dead || !cv.isConnected) return
     const now = clock(), {c, w, h} = fit(cv), X = lay(w)
-    if (riff && !still.matches && document.visibilityState === 'visible') {
-      const len = riff.end - riff.start, t = (now - t0) % (len + 1.2)
+    const led = riff && follow?.()                     // the sound's own clock, once someone presses play
+    if (riff && (led != null || !still.matches) && document.visibilityState === 'visible') {
+      const len = riff.end - riff.start, t = led ?? (now - t0) % (len + REST)
       if (t < (tick.t ?? 0)) k = 0
       if (t - (tick.t ?? 0) > .5) { while (k < riff.notes.length && riff.notes[k].t - riff.start < t) k++ }   // back from another tab
       while (k < riff.notes.length && riff.notes[k].t - riff.start <= t) { hit(riff.notes[k], now, w); k++ }
-      tick.t = t
+      tick.t = t; ontime?.(riff.start + t, led != null)
     }
     c.clearRect(0, 0, w, h)
     c.strokeStyle = css.fret; c.lineWidth = 1
@@ -99,7 +101,8 @@ export function stage(cv) {
       c.beginPath(); c.arc(x, y, 14 * (.7 + .3 * grow), 0, 7); c.fill()
       c.fillStyle = css.ink; c.font = '600 14px Instrument,sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(n.fret, x, y + 1); c.globalAlpha = 1
     }
-    if (seen && (moving || (riff && !still.matches))) wake()
+    if (seen && (moving || (riff && (led != null || !still.matches)))) wake()
+    else if (led != null) wake()
   }
   // Crossing a string plucks it. Holding the button down lets it sound as well.
   const move = e => {
@@ -116,7 +119,7 @@ export function stage(cv) {
   const out = () => { last = null }
   cv.addEventListener('pointermove', move); cv.addEventListener('pointerleave', out)
   addEventListener('resize', wake); document.addEventListener('visibilitychange', wake); wake()
-  return {play(s) { song = s; riff = pickRiff(s); shape = s?.chords.find(c => c.shape)?.shape.frets ?? null; t0 = clock(); tick.t = 0; k = 0; wake(); return riff }, close() { dead = true; cancelAnimationFrame(raf); io.disconnect(); mo.disconnect(); removeEventListener('resize', wake); document.removeEventListener('visibilitychange', wake) }}
+  return {wake, drive(clock_, each) { follow = clock_; ontime = each; wake() }, restart() { t0 = clock(); tick.t = 0; k = 0; wake() }, play(s) { song = s; riff = pickRiff(s); shape = s?.chords.find(c => c.shape)?.shape.frets ?? null; t0 = clock(); tick.t = 0; k = 0; wake(); return riff }, close() { dead = true; cancelAnimationFrame(raf); io.disconnect(); mo.disconnect(); removeEventListener('resize', wake); document.removeEventListener('visibilitychange', wake) }}
 }
 // The four bars that were heard most clearly and have the most going on, away from plain strumming.
 function pickRiff(song) {
@@ -125,6 +128,7 @@ function pickRiff(song) {
   for (let b = 0; b + 4 <= song.bars.length; b++) {
     const ns = N.filter(n => n.bar >= b && n.bar < b + 4); if (ns.length < 12 || ns.length > 90) continue
     const v = ns.reduce((q, n) => q + n.conf, 0) / ns.length + Math.min(1, new Set(ns.map(n => n.string + ':' + n.fret)).size / 12) + .4 * ns.filter(n => n.role === 'lead').length / ns.length
+      + 1.2 * new Set(ns.map(n => n.bar + ':' + Math.floor(n.slot / song.sub))).size / (4 * song.meter)      // something on most beats
     if (!best || v > best.v) best = {v, b, notes: ns}
   }
   if (!best) return null

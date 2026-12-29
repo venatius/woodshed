@@ -35,7 +35,7 @@ def test_every_shape_is_playable_and_right():
                 assert {(STD[s] + f) % 12 for s, f in enumerate(v) if f is not None} <= shapes.tones(r, q), (r, q, v)
 
 
-def test_wonderwall_shape_with_capo():
+def test_held_shape_with_capo():
     assert shapes.voicings(*shapes.parse("F#:min7"), T, 2)[0] == (0, 2, 2, 0, 3, 0)
     assert shapes.voicings(*shapes.parse("A:maj"), T, 2)[0] == (3, 2, 0, 0, 0, 3)
 
@@ -126,10 +126,10 @@ def test_fingerstyle_is_playable():
 
 
 def test_titles_and_links():
-    assert ingest.split_title("Oasis - Wonderwall (Official Video)") == ("Wonderwall", "Oasis")
-    assert ingest.split_title("Wonderwall (Remastered)", "Oasis - Topic") == ("Wonderwall", "Oasis")
-    for u in ("https://youtu.be/FVdjZYfDuLE?si=x", "https://www.youtube.com/watch?list=a&v=FVdjZYfDuLE", "https://music.youtube.com/watch?v=FVdjZYfDuLE"):
-        assert ingest.youtube_id(u) == "FVdjZYfDuLE"
+    assert ingest.split_title("A Band - A Song (Official Video)") == ("A Song", "A Band")
+    assert ingest.split_title("A Song (Remastered)", "A Band - Topic") == ("A Song", "A Band")
+    for u in ("https://youtu.be/dQabcdefghI?si=x", "https://www.youtube.com/watch?list=a&v=dQabcdefghI", "https://music.youtube.com/watch?v=dQabcdefghI"):
+        assert ingest.youtube_id(u) == "dQabcdefghI"
     with pytest.raises(ValueError):
         ingest.resolve("https://example.com/x")
     with pytest.raises(ValueError):

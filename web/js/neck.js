@@ -31,7 +31,7 @@ export function makeNeck(host, song) {
     if (!stale && dpr === devicePixelRatio) return cv.getContext('2d')
     stale = false; const sharp = dpr === devicePixelRatio; dpr = devicePixelRatio
     const f = fit(cv); if (f.w === W && f.h === H && board && sharp) return f.c
-    W = f.w; H = f.h; full = Math.max(W, 1080); look(); paint(); return f.c
+    W = f.w; H = f.h; if (!W || !H) return f.c; full = Math.max(W, 1080); look(); paint(); return f.c
   }
   /** now and soon: notes. shape: chord shape held. t: song time. */
   return {
@@ -39,6 +39,7 @@ export function makeNeck(host, song) {
     draw(now, soon, shape, t, playing) {
       if (!cv.isConnected) return false
       const c = size(), T = performance.now() / 1000
+      if (!W || !H) return false                       // hidden, as on a phone held sideways
       const fr = [...now, ...soon].filter(n => n.fret).map(n => n.fret + capo), sf = shape?.frets.filter(f => f).map(f => f + capo) || []
       const use = fr.length ? fr : sf
       if (use.length) { const lo = Math.min(...use), hi = Math.max(...use); aimHand = hand && lo >= aimHand[0] && hi <= aimHand[1] && aimHand[1] - aimHand[0] <= 3 ? aimHand : [lo, Math.max(hi, lo + 3)] }

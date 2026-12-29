@@ -1,6 +1,6 @@
 import {app, api, h, DEMO, toast, theme, popover, closePop, store, swap, still, motion} from './app.js'
 import {Player} from './player.js'
-import {systems, chordBox, handBar, STYLE, timeline, barIndex, UNSURE} from './draw.js'
+import {systems, chordBox, handBar, STYLE, timeline, barIndex, UNSURE, FAIR} from './draw.js'
 import {icon} from './icons.js'
 import {art} from './library.js'
 import {makeNeck} from './neck.js'
@@ -11,22 +11,25 @@ const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2
 const TECH = [['', 'Plain'], ['bend', 'Bend'], ['slide', 'Slide'], ['hammer', 'Hammer-on'], ['pull', 'Pull-off'], ['vibrato', 'Vibrato'], ['mute', 'Palm mute']]
 
 export async function openSong(id, here = () => true) {
-  let song
+  // The sound starts loading beside the tab, not after it, from the bar this song was left at.
+  const p = new Player(), was = store.get('last', {}); let song, more_ = () => {}
+  if (was.id === id && was.t > 0) p.pos = was.t
+  const sound = p.load(id, q => more_(q)); sound.catch(() => {})
   try { song = await api('/songs/' + id) } catch (x) {
-    if (!here()) return
+    p.close(); if (!here()) return
     app.replaceChildren(h('div', {class: 'load'}, h('p', {}, x.message), h('a', {class: 'link', href: '#/'}, 'Back to your songs'))); return
   }
-  if (!here()) return
+  if (!here()) return p.close()
   document.title = `${song.title}, Woodshed`; wear(id)
-  const p = new Player(); let dead = false
-  const ui = store.get('ui', {view: 'main', level: 'full', per: 2, count: true}), v0 = Date.now()
+  let dead = false
+  const ui = store.get('ui', {view: 'main', level: 'full', per: 2, count: true})
   if (ui.view === 'main' && !song.versions.main) ui.view = 'chords'
   let part = 'main', loop = null, a = null, ramp = null, passes = 0, sys = [], shown = -1, nk, tl, raf, curSys = -1, line = -1, sheet = [], selected
   const save = () => store.set('ui', ui)
   const beatGap = () => 60 / song.bpm
 
   // ---------- frame ----------
-  const root = h('div', {class: 'play'}), top = h('div', {class: 'top'}), score = h('div', {class: 'score', tabindex: 0, 'aria-label': 'Tab'}), side = h('aside', {class: 'side'})
+  const root = h('main', {class: 'play'}), top = h('div', {class: 'top'}), score = h('div', {class: 'score', tabindex: 0, role: 'region', 'aria-label': 'Tab. Left and right arrows move by bar, N opens the note being played, H the chord'}), side = h('aside', {class: 'side'})
   const stage = h('div', {class: 'stage'}, score, side), nw = h('div', {class: 'neckwrap'}), dock = h('div', {class: 'dock'})
   root.append(top, stage, nw, dock)
 
@@ -45,7 +48,7 @@ export async function openSong(id, here = () => true) {
     segs[1].hidden = ui.view === 'chords'
     const pic = art(song); pic.style.viewTransitionName = 'art'
     const old = top.querySelector('.who .art')
-    top.replaceChildren(h('div', {class: 'who'}, h('a', {class: 'ico', href: '#/', 'aria-label': 'Back to your songs'}, icon('back')), old || pic, h('div', {class: 'name'}, h('b', {}, song.title), h('span', {}, song.artist || ''))),
+    top.replaceChildren(h('div', {class: 'who'}, h('a', {class: 'ico', href: '#/', 'aria-label': 'Back to your songs'}, icon('back')), old || pic, h('div', {class: 'name'}, h('h1', {}, song.title), h('span', {}, song.artist || ''))),
       h('div', {class: 'views', style: 'display:flex;gap:8px'}, ...segs),
       h('div', {class: 'acts'}, h('button', {class: 'setup num', title: 'Tuning and capo', onclick: e => setup(e.currentTarget)}, icon('tune'), h('span', {}, t.name + (song.capo ? `, capo ${song.capo}` : '')), h('span', {class: 'opt', style: 'color:var(--ink3)'}, `${song.key.name}, ${Math.round(song.bpm)} bpm`)),
         DEMO ? null : h('button', {class: 'ico', 'aria-label': 'Watch the hands in a video', title: 'Watch the hands in a video', onclick: e => video(e.currentTarget)}, icon('video')),
@@ -64,6 +67,13 @@ export async function openSong(id, here = () => true) {
       song.too_low ? h('p', {style: 'margin-top:12px'}, `${song.too_low} heard notes are lower than this setup can play, so they are left out. A lower tuning or capo would bring them back.`) : null,
       Math.abs(c) >= 8 ? h('p', {style: 'margin-top:12px'}, `This recording is ${Math.abs(Math.round(c))} cents ${c > 0 ? 'sharp' : 'flat'}. Tune to match it if you play along.`) : null,
       h('div', {class: 'foot'}, h('span'), h('button', {class: 'btn main', onclick: () => fix({kind: 'setup', tuning: tn, capo: cp})}, 'Rewrite the tab'))])
+  }
+  // When two setups explain the recording equally well, only the player knows. One tap settles it.
+  function ask() {
+    const say = s => s.tuning + (s.capo ? `, capo ${s.capo}` : ''), done = () => { store.set('setup', {...store.get('setup', {}), [id]: 1}); note.remove() }
+    const note = h('div', {class: 'notice ask', role: 'status'}, h('span', {}, 'Two setups fit this recording. Which do you play?'),
+      ...song.setups.slice(0, 2).map(s => h('button', {class: 'btn', title: s.why, onclick: () => { done(); if (s.tuning !== song.tuning.name || s.capo !== song.capo) fix({kind: 'setup', tuning: s.tuning, capo: s.capo}) }}, say(s))), h('button', {class: 'link', onclick: done}, 'Not sure'))
+    root.append(note)
   }
   function more(anchor) {
     const parts = song.parts.length > 1 ? [h('label', {}, 'Which guitar'), h('div', {class: 'opts'}, ...song.parts.map(q => h('button', {'aria-pressed': String(part === q.id), onclick: () => { part = q.id; ui.view = 'main'; save(); closePop(); drawTop(); draw() }}, q.label)))] : []
@@ -135,7 +145,7 @@ export async function openSong(id, here = () => true) {
     selected?.classList.remove('sel'); selected = g; g.classList.add('sel')
     const midi = strings()[n.string] + n.fret, spots = strings().map((o, s) => [s, midi - o]).filter(([, f]) => f >= 0 && f <= 20)
     const nm = ['low E', 'A', 'D', 'G', 'B', 'high E'], f = h('input', {type: 'number', min: 0, max: 22, value: n.fret, 'aria-label': 'Fret', style: 'width:88px'})
-    popover(g, [h('h3', {}, `Fret ${n.fret}, ${nm[n.string]} string`), h('p', {}, n.fixed ? 'You fixed this note.' : n.conf < UNSURE ? 'The app is unsure about this one.' : 'Heard clearly.'),
+    popover(g, [h('h3', {}, `Fret ${n.fret}, ${nm[n.string]} string`), h('p', {}, n.fixed ? 'You fixed this note.' : n.conf < UNSURE ? 'The app is unsure about this one.' : n.conf < FAIR ? 'Probably right. Worth a check by ear.' : 'Heard clearly.'),
       h('label', {}, 'Same note, somewhere else'), h('div', {class: 'opts'}, ...spots.map(([s, fr]) => h('button', {'aria-pressed': String(s === n.string), onclick: () => fix({kind: 'note', key: n.key, string: s, fret: fr})}, `${nm[s]} ${fr}`))),
       h('label', {}, 'Wrong note? Change the fret'), h('div', {style: 'display:flex;gap:8px'}, f, h('button', {class: 'btn', onclick: () => f.value === '' ? f.focus() : fix({kind: 'note', key: n.key, string: n.string, fret: +f.value})}, 'Change')),
       h('label', {}, 'How it is played'), h('div', {class: 'opts'}, ...TECH.map(([k, l]) => h('button', {'aria-pressed': String((n.tech || '') === k), onclick: () => fix({kind: 'note', key: n.key, tech: k})}, l))),
@@ -157,6 +167,8 @@ export async function openSong(id, here = () => true) {
   // What the picking hand does in the version on screen. The chord sheet goes with the guitar part.
   const picking = () => (ui.view === 'finger' ? song.hands.finger : ui.view === 'chords' ? song.hands.main : song.hands[part])?.[ui.view === 'chords' ? 'full' : ui.level] || {strokes: [], styles: []}
   let sorted = [], maxd = 1
+  let lines = new Map()
+  const seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { lines.get(e.target)?.fill(); seen.unobserve(e.target) } }, {root: score, rootMargin: '900px 0px'})
   function draw() {
     const real = ui.view === 'main'
     if (ui.view === 'chords') { sys = []; drawSheet(); sorted = [] } else {
@@ -170,6 +182,7 @@ export async function openSong(id, here = () => true) {
       sys = systems(song, N, {width: w, per: w < 560 ? 1 : ui.per, strokes: real && ui.level === 'full' ? picking().strokes : null, loop, showConf: real, concert: ui.concert})
       if (!N.length) score.replaceChildren(h('p', {class: 'hint', style: 'padding:24px'}, 'No guitar was heard in this recording. Try the Fingerstyle or Chords view.'))
       else score.replaceChildren(...sys.map(s => s.svg))
+      seen.disconnect(); lines = new Map(sys.map(s => [s.svg, s])); sys.forEach(s => seen.observe(s.svg))
     }
     nk = makeNeck(nw, song)
     drawTimeline(); curSys = -1; line = -1; shown = -1; hb = -1; frame(true)
@@ -242,7 +255,9 @@ export async function openSong(id, here = () => true) {
   p.onend = () => { glyph(false); frame(true) }
   p.onloop = () => { passes++; if (ramp) { const r = Math.min(ramp, p.rate + .05); if (r > p.rate + .001) { p.setRate(r); showSpeed(); toast(`Loop ${passes + 1}, ${Math.round(r * 100)}%`) } } }
   function speed(d) { p.setRate(Math.round(Math.max(.3, Math.min(1.25, p.rate + d)) * 100) / 100); showSpeed() }
-  function setLoop(l) { loop = l; passes = 0; p.setLoop(l); press(loopB, !!l); if (!l && ramp) toggleRamp(); const s = score.scrollTop; draw(); score.scrollTop = s }
+  function setLoop(l) { loop = l; passes = 0; p.setLoop(l); press(loopB, !!l); if (!l && ramp) toggleRamp(); const s = score.scrollTop; draw(); stay(s) }
+  // Keep the page where it was, unless that would hide the line being played.
+  function stay(y) { const r = sys[curSys]?.svg, now = score.scrollTop; if (!r) return void (score.scrollTop = y); const top = r.getBoundingClientRect().top - score.getBoundingClientRect().top + now; if (top >= y - 4 && top + r.clientHeight <= y + score.clientHeight + 4) score.scrollTop = y }
   const sectAt = t => song.sections.findLast(s => s.start <= t + .05) || song.sections[0]
   function toggleLoop() { if (loop) setLoop(null); else { const s = sectAt(p.time); setLoop([s.start, s.end]) } }
   function toggleRamp() {
@@ -274,6 +289,7 @@ export async function openSong(id, here = () => true) {
       if (k !== curSys) {
         if (sys[curSys]) { const o = sys[curSys]; [o.cur, ...o.nodes.map(n => n.g), ...o.bars, ...o.names.map(x => x.e), ...o.strokes.map(x => x.e), ...o.words.map(w => w.e)].forEach(x => lit(x, false)) }
         const box = sys[k].svg.getBoundingClientRect(), sb = score.getBoundingClientRect()       // measured before anything changes, so it costs nothing
+        sys[k].fill(); sys[k + 1]?.fill()
         curSys = k; sys.forEach((s, i) => s.svg.classList.toggle('past', i < k && p.playing))
         if (!still) score.scrollTo({top: score.scrollTop + box.top - sb.top - (k ? Math.min(96, score.clientHeight * .16) : 8), behavior: force || !p.playing ? 'auto' : 'smooth'})
       }
@@ -361,7 +377,7 @@ export async function openSong(id, here = () => true) {
     const map = {' ': toggle, ArrowLeft: () => e.shiftKey ? sect(-1) : bar(-1), ArrowRight: () => e.shiftKey ? sect(1) : bar(1), ArrowUp: () => speed(.05), ArrowDown: () => speed(-.05), PageUp: () => sect(-1), PageDown: () => sect(1),
       '[': () => { a = song.bars[barIndex(song.bars, p.time)].start; toast('Loop starts at bar ' + (barIndex(song.bars, p.time) + 1) + '. Press ] at the end.') },
       ']': () => { const b = song.bars[barIndex(song.bars, p.time)].end; if (a !== null && b > a) setLoop([a, b]); else toast('Press [ at the first bar of the loop, then ] at the last.') },
-      n: () => { const t = p.time + .02, s = sys.find(s => s.nodes.some(x => x.n.key && x.n.off > t)); const x = s?.nodes.filter(x => x.n.key && x.n.off > t).sort((x, y) => x.n.t - y.n.t)[0]; if (x) fixNote(x.n, x.g); else toast('Open the Guitar part view to fix notes.') },
+      n: () => { const t = p.time + .02, s = sys.find(s => { if (s.end <= t) return false; s.fill(); return s.nodes.some(x => x.n.key && x.n.off > t) }); const x = s?.nodes.filter(x => x.n.key && x.n.off > t).sort((x, y) => x.n.t - y.n.t)[0]; if (x) fixNote(x.n, x.g); else toast('Open the Guitar part view to fix notes.') },
       h: () => { const c = song.chords.find(c => c.name && c.end > p.time + .02); if (c) fixChord(c.start.toFixed(2), score.querySelector(`[data-chord="${c.start.toFixed(2)}"]`) || top.querySelector('.more')) },
       l: toggleLoop, r: toggleRamp, c: () => cntB.click(), m: () => setVol('guitar', p.vol.guitar ? 0 : 1),
       s: () => { const solo = p.vol.vocals || p.vol.drums; for (const x of ['vocals', 'bass', 'drums', 'rest']) setVol(x, solo ? 0 : 1); setVol('guitar', 1) },
@@ -399,7 +415,8 @@ export async function openSong(id, here = () => true) {
   // The tab is readable at once. The sound arrives a few seconds later, and Play pressed early starts it then.
   p.duration = song.duration || song.bars.at(-1).end
   pp.classList.add('wait'); pp.setAttribute('aria-label', 'Play, sound still loading')
-  p.load(id, v0, q => pp.style.setProperty('--q', q)).then(() => {
+  more_ = q => pp.style.setProperty('--q', q)
+  sound.then(() => {
     if (dead) return
     pp.classList.remove('wait', 'want'); glyph(false)
     if (want) toggle()
@@ -407,14 +424,23 @@ export async function openSong(id, here = () => true) {
   // Put the page up first, then draw: the tab needs to know how wide it is.
   await swap(root)
   if (!here()) { dead = true; p.close(); return }
-  const was = store.get('last', {}); if (was.id === id && was.t > 0 && was.t < p.duration - 5) p.pos = was.t
+  if (p.pos >= p.duration - 5) p.pos = 0
   drawTop(); draw(); score.classList.add('in')
   if (song.notice) toast(song.notice)
+  else if (song.setup_open && !store.get('setup', {})[id]) ask()
   if (sessionStorage.getItem('ws.new') === id) { sessionStorage.removeItem('ws.new'); const n = song.lost_fixes?.length ?? song.lost_fixes; if (n) toast(`${n} of your fixes no longer matched a note and were left out.`) }
+  // The left and right guitars are written after the song opens. They join it quietly.
+  async function sides() {
+    const s = await api(`/songs/${id}/status`).catch(() => null)
+    if (dead) return
+    if (!s || s.sides || saving) return setTimeout(sides, 4000)
+    if (s.state !== 'ready') return watch()
+    try { const next = await api('/songs/' + id); if (dead) return; if (next.parts.length > song.parts.length) { song = next; drawTop(); draw(); toast('The left and right guitars are ready to show.') } } catch { }
+  }
   addEventListener('keydown', onkey); addEventListener('resize', onsize)
   window.__ws = {p, get song() { return song }, get sys() { return sys }}
-  api(`/songs/${id}/status`).then(s => ['working', 'queued'].includes(s.state) && watch(), () => {})
+  api(`/songs/${id}/status`).then(s => ['working', 'queued'].includes(s.state) ? watch() : s.sides && sides(), () => {})
   const keep = () => { const b = barIndex(song.bars, p.time); store.set('last', {id, t: song.bars[b].start, bar: b + 1, section: sectAt(p.time).label}) }
   addEventListener('pagehide', keep)
-  return () => { keep(); removeEventListener('pagehide', keep); dead = true; cancelAnimationFrame(raf); p.close(); removeEventListener('keydown', onkey); removeEventListener('resize', onsize) }
+  return () => { keep(); removeEventListener('pagehide', keep); dead = true; seen.disconnect(); cancelAnimationFrame(raf); p.close(); removeEventListener('keydown', onkey); removeEventListener('resize', onsize) }
 }

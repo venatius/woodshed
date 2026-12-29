@@ -6,7 +6,9 @@ import html
 import json
 import re
 import shutil
+import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
@@ -23,6 +25,7 @@ OUT = ROOT / "demo"
 # GuitarSet name, name in the demo, title. The style is GuitarSet's own; the app shows the key it heard.
 SONGS = [("05_Funk1-97-C", "funk-c", "Funk"), ("04_SS2-88-F", "songwriter-f-minor", "Singer-songwriter"),
          ("05_BN2-131-B", "bossa-b-minor", "Bossa nova"), ("04_Rock1-130-A", "rock-a-major", "Rock")]
+SITE = "https://venatius.github.io/woodshed/"
 START = {"tuning": "Standard", "capo": 0}           # how GuitarSet was played
 FLAG = "<script>window.WOODSHED_DEMO=true</script>\n"
 README = """# Woodshed demo
@@ -99,15 +102,15 @@ def song(name, sid, title, added):
             v = shapes.voicings(*shapes.parse(label), tuple(config.TUNINGS[s["tuning"]]), s["capo"], 6)
             known[f"{s['tuning']}|{s['capo']}|{label}"] = [shapes.shape_info(x, s["capo"]) for x in v]
     put(OUT / "data" / sid / "shapes.json", pack(known))
-    # FLAC, because it plays in every browser, starts at exactly the right moment, and silence costs nothing.
+    # Only the guitar: nothing else is in these recordings. Opus is a quarter of the size; FLAC is for browsers without it.
     y, sr = sf.read(str(d / "stems" / "guitar.wav"), dtype="float32", always_2d=True)
     a = OUT / "audio" / sid
     a.mkdir(parents=True, exist_ok=True)
-    for stem in ("guitar", "vocals", "bass", "drums", "rest"):
-        sf.write(str(a / f"{stem}.flac"), y.mean(1) if stem == "guitar" else np.zeros(len(y), "float32"), sr, subtype="PCM_16")
+    sf.write(str(a / "guitar.flac"), y.mean(1), sr, subtype="PCM_16")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(a / "guitar.flac"), "-map_metadata", "-1", "-c:a", "libopus", "-b:a", "96k", str(a / "guitar.ogg")], check=True)
     heard = [c for c in mine["bar_conf"] if c is not None]
     return {"id": sid, "title": title, "artist": mine["artist"], "duration": mine["duration"], "youtube": None, "added": added, "status": {"state": "ready"},
-            "ready": True, "draft": False, "unsure": sum(c < 0.5 for c in heard), "bars": len(heard), "key": mine["key"]["name"], "bpm": mine["bpm"],
+            "ready": True, "draft": False, "unsure": sum(c < 0.5 for c in heard), "check": sum(n["conf"] < 0.5 for n in mine["versions"]["main"]["full"]), "bars": len(heard), "key": mine["key"]["name"], "bpm": mine["bpm"],
             **START, "sub": first["sub"], "setups": setups}
 
 
@@ -129,9 +132,9 @@ def check():
     for p in OUT.rglob("*"):
         if not p.is_file() or ".git" in p.relative_to(OUT).parts:
             continue
-        text = p.name + "\n" + p.read_bytes().decode("latin1" if p.suffix in (".flac", ".woff2") else "utf8")
-        if p.suffix in (".flac", ".woff2"):         # sound and font data hold any short word by chance
-            text = p.name if p.suffix == ".woff2" else p.name + " " + str(sf.SoundFile(str(p)).copy_metadata())
+        text = p.name + "\n" + p.read_bytes().decode("latin1" if p.suffix in (".flac", ".ogg", ".woff2", ".png", ".jpg") else "utf8")
+        if p.suffix in (".flac", ".ogg", ".woff2", ".png", ".jpg"):         # sound and font data hold any short word by chance
+            text = p.name if p.suffix not in (".flac", ".ogg") else p.name + " " + str(sf.SoundFile(str(p)).copy_metadata())
         bad += [f"{p.relative_to(OUT)}: {w} ({m.group(0)})" for w, r in rules if (m := r.search(text))]
         if p.suffix in (".html", ".js", ".css") and p.name != "demo.js" and re.search(r"""(?:src|href)=["']/|url\(["']?/|from ['"]/""", text):
             bad.append(f"{p.relative_to(OUT)}: an address that starts at the root of the site")
@@ -153,9 +156,16 @@ def main():
     style = '<link rel="stylesheet" href="style.css">\n'
     assert style in page, "web/index.html has changed: the demo's own style has nowhere to go"
     says = "Woodshed listens to a song and writes a playable guitar part. A demo with four recordings from GuitarSet."
-    put(OUT / "index.html", page.replace(style, style + '<link rel="stylesheet" href="demo.css">\n' + FLAG)
+    from PIL import Image
+    Image.open(ROOT / "docs" / "images" / "cover.png").convert("RGB").resize((1200, 540)).save(OUT / "cover.jpg", quality=88)
+    card = {"og:type": "website", "og:url": SITE, "og:title": "Woodshed: give it a recording, get tab you can play", "og:description": says,
+            "og:image": SITE + "cover.jpg", "og:image:width": "1200", "og:image:height": "540", "og:image:alt": "Woodshed's cover picture"}
+    meta = "".join(f'<meta property="{k}" content="{html.escape(v)}">\n' for k, v in card.items()) + '<meta name="twitter:card" content="summary_large_image">\n'
+    meta += '<link rel="modulepreload" href="js/demo.js">\n<link rel="preload" href="data/songs.json" as="fetch" crossorigin>\n'
+    put(OUT / "index.html", page.replace(style, style + '<link rel="stylesheet" href="demo.css">\n' + FLAG + meta)
         .replace("<title>Woodshed</title>", f'<title>Woodshed demo</title>\n<meta name="description" content="{html.escape(says)}">'))
-    rows = [song(n, sid, t, len(SONGS) - i) for i, (n, sid, t) in enumerate(SONGS)]
+    with ProcessPoolExecutor(4) as ex:
+        rows = list(ex.map(song, *zip(*SONGS), range(len(SONGS), 0, -1)))
     put(OUT / "data" / "songs.json", pack(rows))
     put(OUT / "data" / "progress.json", pack({"corrections": {}, "bench": P.jload(MINE / "bench.json", [])[-1:], "songs": [], "suggestions": []}))
     names = "\n".join(f"- {t}: `{n}_comp` and `{n}_solo`" for n, _, t in SONGS)

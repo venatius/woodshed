@@ -42,10 +42,10 @@ def test_bad_input(client):
 
 
 def test_add_remove_twice(client):
-    r = client.post("/api/songs", json={"youtube": "FVdjZYfDuLE", "title": "Oasis - Wonderwall"}).json()
-    assert client.post("/api/songs", json={"youtube": "FVdjZYfDuLE"}).json()["id"] == r["id"]
+    r = client.post("/api/songs", json={"youtube": "dQabcdefghI", "title": "A Band - A Song"}).json()
+    assert client.post("/api/songs", json={"youtube": "dQabcdefghI"}).json()["id"] == r["id"]
     row = client.get("/api/songs").json()
-    assert len(row) == 1 and row[0]["title"] == "Wonderwall" and row[0]["status"]["state"] == "queued"
+    assert len(row) == 1 and row[0]["title"] == "A Song" and row[0]["status"]["state"] == "queued"
     assert client.get(f"/api/songs/{r['id']}").status_code == 409
     assert client.delete(f"/api/songs/{r['id']}").status_code == 200
     assert client.delete(f"/api/songs/{r['id']}").status_code == 404
@@ -57,7 +57,7 @@ def test_shapes(client):
 
 
 def test_video_routes_refuse_bad_input(client):
-    sid = client.post("/api/songs", json={"youtube": "FVdjZYfDuLE", "title": "Oasis - Wonderwall"}).json()["id"]
+    sid = client.post("/api/songs", json={"youtube": "dQabcdefghI", "title": "A Band - A Song"}).json()["id"]
     assert client.get(f"/api/songs/{sid}/video").json()["state"] == "none"
     assert client.post(f"/api/songs/{sid}/video", json={"link": "https://example.com"}).status_code == 400
     assert client.get(f"/api/songs/{sid}/video/frame").status_code == 404
@@ -128,3 +128,28 @@ def test_saving_survives_a_reader_holding_the_file(client, tmp_path):
     threading.Timer(.3, h.close).start()
     pl.jsave(f, {"n": 1})
     assert pl.jload(f) == {"n": 1} and not list(tmp_path.glob("a.*.tmp"))
+
+
+def test_sound_in_pieces_matches_the_whole_file(client):
+    """The page plays pieces joined end to end, so each must be exactly its part of the recording."""
+    import numpy as np
+    import soundfile as sf
+    d = client.lib / "yt-dQabcdefghI"
+    (d / "web").mkdir(parents=True)
+    t = np.arange(48000 * 5) / 48000
+    y = np.stack([0.4 * np.sin(2 * np.pi * (220 + 40 * t) * t), 0.3 * np.sin(2 * np.pi * 330 * t)], 1)
+    for s in ("guitar", "vocals", "bass", "drums", "rest"):
+        sf.write(str(d / "web" / f"{s}.ogg"), y, 48000, format="OGG", subtype="OPUS")
+    whole = sf.read(str(d / "web" / "guitar.ogg"), dtype="float32")[0]
+    got = []
+    for at in (0, 2, 4):
+        r = client.get(f"/audio/yt-dQabcdefghI/piece?at={at}&seconds=2")
+        assert r.headers["x-channels"] == "7" and abs(float(r.headers["x-seconds"]) - 5) < 0.01
+        got.append(np.frombuffer(r.content, "int16").reshape(7, -1) / 16384)
+    got = np.concatenate(got, 1)
+    assert got.shape[1] == len(whole)
+    assert np.abs(got[:2].T - whole).max() < 2e-3
+    assert np.abs(got[2] - whole.mean(1)).max() < 2e-3
+    for q in ("at=-1", "at=nan", "at=0&seconds=900", "only=../x"):
+        assert client.get(f"/audio/yt-dQabcdefghI/piece?{q}").status_code in (404, 422)
+    assert client.get("/audio/nothing-here/piece").status_code == 404

@@ -26,7 +26,7 @@ from filelock import FileLock
 from . import arrange, blend, check, form, fretting, harmony, learn, patterns, rhythm, shapes
 from .config import DATA, LIBRARY, TUNINGS, Plain, why
 
-VERSION = 2              # raise it when the tab is built differently: older songs are then rebuilt when opened
+VERSION = 3              # raise it when the tab is built differently: older songs are then rebuilt when opened
 STAGES = [("separate", "Separating the instruments"), ("rhythm", "Finding the beat"),
           ("chords", "Naming the chords"), ("notes", "Writing down the guitar notes"),
           ("lyrics", "Matching the lyrics"), ("form", "Marking the sections"), ("tab", "Choosing fingerings")]
@@ -81,14 +81,14 @@ class Song:
         self.meta = jload(self.dir / "meta.json", {})
         self.times = jload(self.cache / "times.json", {})
 
-    def status(self, stage, state="working", error=None):
+    def status(self, stage, state="working", error=None, sides=False):
         k = [s for s, _ in STAGES].index(stage) if stage in dict(STAGES) else len(STAGES)
         # Seconds left, from measured shares of the whole. The server counts down from it and, while the
         # instruments are being separated, uses the separator's own estimate instead.
         left = AFTER.get(stage, 0) * (self.meta.get("duration") or 240) / 240 if state == "working" else None
         jsave(self.dir / "status.json", {"state": state, "stage": stage, "step": k + 1, "steps": len(STAGES),
                                          "label": dict(STAGES).get(stage, ""), "error": error, "at": time.time(),
-                                         "draft_ready": is_draft(self.dir), "eta": left and round(left)})
+                                         "draft_ready": is_draft(self.dir), "eta": left and round(left), "sides": sides})
 
     def stage(self, name, fn):
         p = self.cache / f"{name}.json"
@@ -202,8 +202,9 @@ def level(y, sr, top=20.0):
     return np.where(g > 1, np.clip(y * g, -1, 1), y).astype(np.float32)
 
 
-def do_notes(song, bars, stems=None, quick=False, heard=lambda: None):
-    """Transcribe the guitar three ways and keep what best explains each bar. Quick: the whole part once, for a draft."""
+def do_notes(song, bars, stems=None, quick=False, heard=lambda: None, sides=False):
+    """Transcribe the guitar three ways and keep what best explains each bar. Quick: the whole part once, for a draft.
+    Guitars that sit far left and right are written down too, but only when asked for with `sides`: the main part comes first."""
     import librosa
     from . import notes as N
     from .technique import Ear, tag
@@ -220,8 +221,8 @@ def do_notes(song, bars, stems=None, quick=False, heard=lambda: None):
     width = float(np.sqrt(np.mean(side ** 2)) / (np.sqrt(np.mean(m ** 2)) + 1e-9))
     lr = float(np.corrcoef(st[::16, 0], st[::16, 1])[0, 1])
     todo = [("main", "Whole guitar part", mono)]
-    if lr < 0.55 and not quick:
-        todo += [("left", "Left guitar", st[:, 0]), ("right", "Right guitar", st[:, 1])]
+    if sides:
+        todo = [("left", "Left guitar", st[:, 0]), ("right", "Right guitar", st[:, 1])]
     parts = []
     for pid, label, y in todo:
         y = y / (np.percentile(np.abs(y), 99.9) + 1e-6) * 0.7
@@ -255,7 +256,7 @@ def do_notes(song, bars, stems=None, quick=False, heard=lambda: None):
         notes = tag(notes, Ear(y, 44100, cents))
         parts.append({"id": pid, "label": label, "notes": notes, "bar_score": score,
                       "rechecked": int(sum(p > 0 for p in pick))})
-    return {"cents": round(cents, 1), "width": round(width, 2), "lr": round(lr, 2), "parts": parts}
+    return {"cents": round(cents, 1), "width": round(width, 2), "lr": round(lr, 2), "parts": parts, "more": lr < 0.55 and not quick and not sides}
 
 
 def do_chords(song, stems):
@@ -408,8 +409,31 @@ def analyse(sid, listen=True):
                 learn.unplace(fx)
             jsave(d / "fixes.json", fx)
     out = finish(sid)
-    song.status("done", "ready")
+    song.status("done", "ready", sides=bool(jload(song.cache / "notes.json").get("more")))
     print(f"all done: {time.time() - t0:.0f}s", flush=True)
+    return add_sides(sid) or out
+
+
+def add_sides(sid):
+    """The left and right guitars, once the song is already open to play. They join it when they are ready."""
+    song = Song(sid)
+    raw, rh = jload(song.cache / "notes.json"), jload(song.cache / "rhythm.json")
+    if not raw.get("more"):
+        song.status("done", "ready")
+        return None
+    song.status("done", "ready", sides=True)        # the page says they are on their way, and a restart carries on from here
+    t = time.time()
+    try:
+        got = do_notes(song, rh["bars"], sides=True)
+        with lock(sid):
+            jsave(song.cache / "notes.json", {**raw, "parts": raw["parts"][:1] + got["parts"], "more": False})
+        out = finish(sid)
+    except Exception:
+        traceback.print_exc()                       # the song is complete without them, so this must not fail it
+        return None
+    finally:
+        song.status("done", "ready")
+    print(f"left and right: {time.time() - t:.0f}s", flush=True)
     return out
 
 
@@ -572,7 +596,7 @@ def save(sid, out):
     d = LIBRARY / sid
     jsave(d / "song.json", out)
     heard = [c for c in out["bar_conf"] if c is not None]
-    jsave(d / "summary.json", {"confidence": out["confidence"], "unsure": sum(c < 0.5 for c in heard), "bars": len(heard), "key": out["key"]["name"], "bpm": out["bpm"],
+    jsave(d / "summary.json", {"confidence": out["confidence"], "unsure": sum(c < 0.5 for c in heard), "check": sum(n["conf"] < 0.5 and not n.get("fixed") for n in out["versions"].get("main", {"full": []})["full"]), "bars": len(heard), "key": out["key"]["name"], "bpm": out["bpm"],
                                "tuning": out["tuning"]["name"], "capo": out["capo"]})
 
 
@@ -602,7 +626,7 @@ def build(sid, fixes):
     heard = {}
     for c in chords:
         heard.setdefault(c["label"], []).extend(n for n in main if c["start"] - 0.05 <= n["t"] < c["end"] - 0.05)
-    picked, chart = {}, []
+    picked, plain, chart = {}, {}, []
     for c in chords:
         p = shapes.parse(c["label"])
         if not p:
@@ -614,6 +638,7 @@ def build(sid, fixes):
         want = fixes.get("shapes", {}).get(c["label"]) or learned["shapes"].get(lk)
         if c["label"] not in picked:                 # one shape per chord for the whole song, as a player would
             picked[c["label"]] = tuple(want) if want else fretting.choose_shape(cand, heard[c["label"]], tun, capo)
+            plain[c["label"]] = tuple(want) if want else arrange.simplest(cand)
         sh = picked[c["label"]]
         chart.append({**c, "name": shapes.name(*p, key["home"]), "played": rel,
                       "shape": shapes.shape_info(sh, capo) if sh else None,
@@ -626,23 +651,34 @@ def build(sid, fixes):
         h = held[k] if (k := bisect_right(starts, t) - 1) >= 0 else None
         return h[2] if h and t < h[1] else None
 
+    simple = {c["start"]: plain.get(c["label"]) for c in chart if c["shape"]}
+
+    def easy_at(t):
+        """The simplest shape for the chord at this moment."""
+        c = arrange.chord_at(chart, t)
+        return simple.get(c["start"]) if c else None
+
     from . import watch                                                            # watch needs this file too
     seen = jload(song.dir / "watch.json", {})
     video = seen if fixes.get("video", True) else {}
     looks = video.get("hand", []) if video.get("used_left", video.get("used")) else []
     saw = lambda t: watch.left_hint(video, t)
 
-    def fret(notes, kind):
+    def fret(notes, kind, shape=at, extra=None):
         if looks and kind == "m":
             notes = [{**n, "seen": s} if (s := saw(n["t"])) else n for n in notes]
-        out = fretting.steady(notes, tun, capo, at, 0.7)
+        out = fretting.steady(notes, tun, capo, shape, 0.7, extra)
         for i, n in enumerate(out):
             b, s, off = rhythm.place(bars, n["t"], sub)
             n.update(id=f"{kind}{i}", bar=b, slot=s)
-            for k in ("lock", "hint", "seen"):
+            for k in ("lock", "hint", "seen", "one"):
                 n.pop(k, None)
         return out
 
+
+    def easy(ns, kind):
+        out = arrange.calm(arrange.ease(ns, bars, sub, easy_at, tun, capo), lambda x: fret(x, kind, easy_at, fretting.EASY))
+        return [{k: v for k, v in n.items() if k != "weak"} for n in out]
     versions, info, unplaced = {}, [], []
     score0 = raw["parts"][0]["bar_score"] if raw["parts"] else [None] * len(bars)
     for p in raw["parts"]:
@@ -652,11 +688,11 @@ def build(sid, fixes):
             first = fretting.steady([{**n, "seen": s} if looks and (s := saw(n["t"])) else n for n in ns], tun, capo, at, 0.7)
             full = blend.one_part(first, at, lambda x: fret(x, "m"), [t + capo for t in tun])
             if len(full) < 0.97 * len(ns):
-                versions["all"] = {"full": fret(ns, "a"), "easy": fret(arrange.ease(ns, bars, sub), "ae")}
+                versions["all"] = {"full": fret(ns, "a"), "easy": easy(ns, "ae")}
             ns = full
         else:
             full = fret(ns, p["id"][0])
-        versions[p["id"]] = {"full": full, "easy": fret(arrange.ease(ns, bars, sub), p["id"][0] + "e")}
+        versions[p["id"]] = {"full": full, "easy": easy(ns, p["id"][0] + "e")}
         there = {n["key"] for n in full if n.get("key")}
         unplaced += [n["key"] for n in ns if n.get("fixed") and n["key"] not in there]
         info.append({"id": p["id"], "label": p["label"]})
@@ -664,8 +700,8 @@ def build(sid, fixes):
             info.append({"id": "all", "label": "Every guitar"})
     mel = arrange.in_key(ly.get("melody") or [], key, raw.get("cents", 0))
     versions["finger"] = {
-        "full": fret(arrange.fingerstyle(mel, chords, bars, sub, tun, capo, main, shape_at=at), "f"),
-        "easy": fret(arrange.fingerstyle(mel, chords, bars, sub, tun, capo, main, easy=True, shape_at=at), "fe")}
+        "full": arrange.calm(arrange.fingerstyle(mel, chords, bars, sub, tun, capo, main, shape_at=at), lambda ns: fret(ns, "f", at, fretting.SOLO)),
+        "easy": arrange.calm(arrange.fingerstyle(mel, chords, bars, sub, tun, capo, main, easy=True, shape_at=at), lambda ns: fret(ns, "fe", easy_at, fretting.EASY | {"travel": 5.0}))}
     def picking(notes, seen_too):
         strk = blend.right_hand(patterns.strokes(notes, bars, sub), sub)
         for s in strk if seen_too else []:
@@ -709,6 +745,7 @@ def build(sid, fixes):
         "version": VERSION, "id": sid, "title": song.meta.get("title"), "artist": song.meta.get("artist"),
         "duration": song.meta.get("duration"), "youtube": song.meta.get("youtube"), "bpm": rh["bpm"], "meter": rh["meter"],
         "sub": sub, "key": key, "tuning": {"name": tn, "strings": tun, "cents": raw.get("cents", 0)}, "capo": capo,
+        "setup_open": not fixes.get("setup") and len(ranked) > 1 and ranked[0]["score"] - ranked[1]["score"] < 0.2,
         "setups": [r for r in ranked if r["score"] > ranked[0]["score"] - 0.6][:5], "tunings": TUNINGS,
         "video": {k: v for k, v in seen.items() if k not in ("hand", "left", "strokes", "style")} if seen else None,
         "video_on": bool(looks or video.get("used_right")),
@@ -722,7 +759,8 @@ def build(sid, fixes):
 if __name__ == "__main__":
     sid = sys.argv[1]
     try:
-        analyse(sid)
+        s = jload(LIBRARY / sid / "status.json", {})
+        add_sides(sid) if s.get("sides") else analyse(sid)
     except Exception as e:
         traceback.print_exc()
         Song(sid).status("failed", "failed", why(e))

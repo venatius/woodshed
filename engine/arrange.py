@@ -10,22 +10,79 @@ def chord_at(chords, t):
     return next((c for c in chords if c["start"] - 0.03 <= t < c["end"] - 0.03), None)
 
 
-def ease(notes, bars, sub):
-    """Fewer notes, on the main counts, no more than three at once, no hard techniques."""
+def ease(notes, bars, sub, shape_at=None, tuning=None, capo=0):
+    """Every beat, the two strongest notes between beats, at most three strings at once, no hard techniques.
+    A strum becomes three strings of the simplest shape for its chord."""
     slots, late = {}, {}
     for n in notes:
         b, s, _ = place(bars, n["t"], sub)
         (late if sub == 4 and s % 2 else slots).setdefault((b, s), []).append(n)
     for (b, s), g in late.items():                # an off-beat sixteenth only counts when its eighth is empty
         slots.setdefault((b, s - 1), g)
+    between = {}
+    for (b, s), g in slots.items():
+        if s % sub:
+            between.setdefault(b, []).append((max(n["conf"] + 0.3 * min(1.0, n["d"]) for n in g) + 0.1 * len(g), s))
+    drop = {(b, s) for b, row in between.items() for _, s in sorted(row, reverse=True)[max(2, len(bars[b]["beats"]) // 2):]}
     out = []
     for (b, s), g in sorted(slots.items()):
+        if (b, s) in drop:
+            continue
         g = sorted({n["midi"]: n for n in sorted(g, key=lambda n: n["conf"])}.values(), key=lambda n: n["midi"])
+        t, weak = slot_time(bars[b], s, sub), {"weak": True} if s % sub else {}
+        sh = shape_at(t + 0.02) if shape_at and len(g) >= 3 else None
+        if sh:
+            on = [(tuning[q] + capo + f, q, f) for q, f in enumerate(sh) if f is not None]
+            top = min(range(2, len(on)), key=lambda k: abs(on[k][0] - g[-1]["midi"]))
+            pick = [on[0], on[top - 1], on[top]] if g[0]["midi"] < 55 and top > 1 else on[top - 2:top + 1]
+            much = {k: max(n[k] for n in g) for k in ("d", "vel", "conf")}
+            out += [{"t": round(t, 4), **much, "d": max(much["d"], 0.2), "midi": m, "lock": (q, f), **weak} for m, q, f in pick]
+            continue
         if len(g) > 3:
             g = [g[0]] + sorted(g[1:], key=lambda n: -n["conf"])[:2]
-        t = slot_time(bars[b], s, sub)
         out += [{"t": round(t, 4), "d": max(n["d"], 0.2), "midi": n["midi"] + n.get("bend", 0), "vel": n["vel"],
-                 "conf": n["conf"]} for n in g]
+                 "conf": n["conf"], **weak} for n in g]
+    return out
+
+
+def simplest(cands):
+    """The shape a beginner would reach for: near the nut, few fingers, no barre."""
+    def effort(v):
+        n, barre = shapes.fingers_needed(v)
+        return n + 2.5 * barre + 0.5 * max((f for f in v if f), default=0) + 0.4 * sum(f is None for f in v)
+    full = [v for v in cands if sum(f is not None for f in v) >= 3]
+    return min(full, key=effort) if full else None
+
+
+def leaps(notes):
+    """Pairs of groups the hand would have to jump between: more than four frets in under 0.4 seconds."""
+    out, last = [], None
+    for g in fretting.group(notes):
+        fr = [n["fret"] for n in g if n["fret"]]
+        if fr:
+            if last and g[0]["t"] - last[0][0]["t"] < 0.4 and (min(fr) - last[2] > 4 or last[1] - max(fr) > 4):
+                out.append((last[0], g))
+            last = (g, min(fr), max(fr))
+    return out
+
+
+def calm(notes, fret, rounds=5):
+    """Take out what makes the hand jump: first the filling and notes between beats, then a bass note off the first beat. The tune always stays."""
+    out = fret(notes)
+    for _ in range(rounds):
+        gone = set()
+        for a, b in leaps(out):
+            if (round(a[0]["t"], 3) in {t for t, _ in gone}):
+                continue                          # may be solved already
+            for role in ("fill", "bass"):
+                hit = [n for g in (b, a) for n in g if (n.get("role") == role or role == "fill" and n.get("weak")) and n["fret"] and not (role == "bass" and n.get("one"))]
+                if hit:
+                    gone |= {(round(n["t"], 3), n["midi"]) for n in hit if n["t"] == hit[0]["t"]}
+                    break
+        if not gone:
+            break
+        notes = [n for n in notes if (round(n["t"], 3), n["midi"]) not in gone or n.get("role") == "tune"]
+        out = fret(notes)
     return out
 
 
@@ -133,7 +190,7 @@ def fingerstyle(mel, chords, bars, sub, tuning, capo, guitar, easy=False, shape_
                     f = low + (p[0] + 7 - low) % 12
                     bass = f if f != root else root
                 out.append({"t": t, "d": 0.9 * (b["end"] - t) if k == beats[-1] else 0.9 * 60 / 100, "midi": bass,
-                            "conf": 0.9, "vel": 84, "role": "bass"})
+                            "conf": 0.9, "vel": 84, "role": "bass", **({"one": True} if k == 0 else {})})
             sh = shape_at(t + 0.02) if shape_at else None
             mid = [tuning[q] + capo + sh[q] for q in (2, 3, 4) if sh[q] is not None] if sh else []
             near = [v[0] for q, v in tops.items() if abs(q - k * sub) <= 1]

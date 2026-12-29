@@ -157,3 +157,41 @@ def test_a_fix_saved_while_the_full_version_lands_is_kept(lib, monkeypatch):
     monkeypatch.setattr(pl, "lock", lock)
     pl.analyse(d.name)
     assert hit and pl.jload(d / "fixes.json").get("notes")
+
+
+def side_song(pl, d):
+    pl.jsave(d / "cache" / "rhythm.json", {"bars": []})
+    pl.jsave(d / "cache" / "notes.json", {"more": True, "parts": [{"id": "main"}]})
+
+
+def test_left_and_right_guitars_join_after_the_song_is_ready(lib, monkeypatch):
+    pl, d = lib
+    (d / "cache").mkdir()
+    side_song(pl, d)
+    seen = []
+
+    def notes(song, bars, sides=False):
+        seen.append(pl.jload(d / "status.json"))
+        return {"parts": [{"id": "left"}, {"id": "right"}]}
+    monkeypatch.setattr(pl, "do_notes", notes)
+    monkeypatch.setattr(pl, "finish", lambda sid: {"done": True})
+    assert pl.add_sides(d.name) == {"done": True}
+    assert seen[0]["state"] == "ready" and seen[0]["sides"]          # already open to play while they are written
+    kept = pl.jload(d / "cache" / "notes.json")
+    assert [p["id"] for p in kept["parts"]] == ["main", "left", "right"] and not kept["more"]
+    assert not pl.jload(d / "status.json")["sides"]
+    assert pl.add_sides(d.name) is None and len(seen) == 1           # and only once
+
+
+def test_a_failure_in_the_side_guitars_leaves_the_song_ready(lib, monkeypatch):
+    pl, d = lib
+    (d / "cache").mkdir()
+    side_song(pl, d)
+
+    def broken(*a, **k):
+        raise RuntimeError("no graphics chip")
+    monkeypatch.setattr(pl, "do_notes", broken)
+    assert pl.add_sides(d.name) is None
+    s = pl.jload(d / "status.json")
+    assert s["state"] == "ready" and not s["sides"] and not s["error"]
+    assert [p["id"] for p in pl.jload(d / "cache" / "notes.json")["parts"]] == ["main"]
