@@ -1,15 +1,21 @@
 """Local web server. Listens on this computer only."""
 from __future__ import annotations
+import contextlib
+import ctypes
 import hashlib
 import json
+import math
 import mimetypes
+import os
 import queue
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
@@ -17,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import imports, ingest, learn, shapes
-from .config import DATA, LIBRARY, TUNINGS
+from .config import DATA, LIBRARY, PLAYING, TUNINGS, Plain, playing, why
 from .pipeline import AFTER, VERSION, Song, build, finish, is_draft, jload, jsave, lock, save, start_over
 
 # Windows can have the wrong types registered, and browsers then refuse to run the scripts.
@@ -29,6 +35,7 @@ PORT = 4777
 app = FastAPI(title="Woodshed", docs_url=None, redoc_url=None, openapi_url=None)
 jobs: "queue.Queue[str]" = queue.Queue()
 running: dict = {}
+gate = threading.Lock()             # two requests at once must not both start the same work
 gone: set = set()                   # songs deleted while something was still working on them
 
 
@@ -41,6 +48,8 @@ async def local_only(request: Request, call_next):
         return JSONResponse({"detail": "Local use only."}, 403)
     if origin and not re.match(rf"^http://(127\.0\.0\.1|localhost):{PORT}$", origin):
         return JSONResponse({"detail": "Local use only."}, 403)
+    if int(request.headers.get("content-length") or 0) > 5_000_000 and request.url.path != "/api/upload":
+        return JSONResponse({"detail": "That is too much to send at once."}, 413)
     r = await call_next(request)
     r.headers["X-Frame-Options"] = "DENY"           # no other page may show this one inside itself
     r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
@@ -48,6 +57,74 @@ async def local_only(request: Request, call_next):
     if not request.url.path.startswith("/audio"):
         r.headers["Cache-Control"] = "no-cache"
     return r
+
+
+class Leash:
+    """One Windows job object around all background work: every program started inside it, and whatever that starts.
+
+    While a song is playing they may only use the processor's small cores, and go last in line for those. How many
+    threads they use never changes, so what they work out stays the same. They also stop when Woodshed stops,
+    however it stops, so a half-done job cannot go on beside its own restart."""
+    class Limits(ctypes.Structure):                       # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("times", ctypes.c_int64 * 2), ("flags", ctypes.c_uint32), ("memory", ctypes.c_size_t * 2),
+                    ("count", ctypes.c_uint32), ("cores", ctypes.c_size_t), ("priority", ctypes.c_uint32),
+                    ("schedule", ctypes.c_uint32), ("rest", ctypes.c_size_t * 10)]
+
+    def __init__(self):
+        self.k = k = ctypes.WinDLL("kernel32")
+        k.CreateJobObjectW.restype = ctypes.c_void_p
+        self.job, self.easy, self.turn = ctypes.c_void_p(k.CreateJobObjectW(None, None)), None, threading.Lock()
+        n = ctypes.c_uint32()
+        k.GetSystemCpuSetInformation(None, 0, ctypes.byref(n), None, 0)
+        b = ctypes.create_string_buffer(max(32, n.value))
+        k.GetSystemCpuSetInformation(b, n, ctypes.byref(n), None, 0)
+        cpus = [b.raw[i:i + 32] for i in range(0, n.value, 32) if b.raw[i + 12:i + 14] == b"\0\0"]   # the first 64
+        least = min((c[18] for c in cpus), default=0)
+        small = [c[14] for c in cpus if c[18] == least]
+        if len(small) == len(cpus):                       # all cores alike: take half
+            small = small[len(small) // 2:]
+        self.all, self.small = (sum(1 << i for i in x) for x in ([c[14] for c in cpus], small))
+        # Set by hand because the usual count follows the cores allowed at that moment.
+        self.env = {**{f"{x}_NUM_THREADS": str(len({c[15] for c in cpus}) or 4) for x in ("OMP", "MKL")},
+                    "OPENBLAS_NUM_THREADS": str(len(cpus) or 4)}
+        self.pace()
+
+    def pace(self):
+        """Follow the page: easy while it plays, full speed otherwise."""
+        with self.turn:
+            if (easy := playing()) != self.easy:
+                self.easy = easy
+                x = self.Limits(flags=0x2030, cores=self.small if easy else self.all, priority=0x4000 if easy else 0x20)
+                self.k.SetInformationJobObject(self.job, 9, ctypes.byref(x), ctypes.sizeof(x))
+
+    def hold(self, p):
+        self.k.AssignProcessToJobObject(self.job, ctypes.c_void_p(int(p._handle)))
+
+    def start(self, cmd, **kw):
+        """Held before its first instruction, so nothing it starts can slip out."""
+        p = subprocess.Popen(cmd, creationflags=4, env={**self.env, **os.environ}, **kw)
+        self.hold(p)
+        ctypes.WinDLL("ntdll").NtResumeProcess(ctypes.c_void_p(int(p._handle)))
+        return p
+
+    def wait(self, p):
+        while True:
+            self.pace()
+            try:
+                return p.wait(1)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+leash = Leash()
+
+
+@app.post("/api/playing")
+def still_playing():
+    """The page says this every few seconds while a song plays, and background work goes easy until it stops saying so."""
+    PLAYING.touch()
+    leash.pace()
+    return {"ok": True}
 
 
 def folder(sid):
@@ -60,6 +137,7 @@ def tracked(sid, part):
     """Remember downloads started by this thread, and stop them if the song has been deleted."""
     def started(p):
         running[sid + part] = p
+        leash.hold(p)
         if sid in gone:
             p.kill()
     ingest.watcher.started = started
@@ -76,6 +154,8 @@ def worker():
             if not (d / "song.wav").exists():
                 Song(sid).status("separate", "fetching")
                 meta = jload(d / "meta.json", {})
+                if not meta.get("youtube"):
+                    raise Plain("The recording of this song is missing. Remove the song, then add the file again.")
                 got = ingest.fetch(meta["youtube"], d)
                 if sid in gone:
                     continue
@@ -85,7 +165,7 @@ def worker():
         except Exception as e:
             try:
                 if sid not in gone:
-                    Song(sid).status("failed", "failed", str(e))
+                    Song(sid).status("failed", "failed", why(e, "The song could not be downloaded. Check your internet connection, then try again."))
             except Exception:                       # keep the queue alive whatever happens
                 pass
         finally:
@@ -106,9 +186,9 @@ WATCH = [sys.executable, "-X", "utf8", "-W", "ignore", "-m", "engine.watch"]
 
 def run(cmd, d, sid, part=""):
     with open(d / "log.txt", "a", encoding="utf8") as log:
-        p = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=log)
+        p = leash.start(cmd, cwd=ROOT, stdout=log, stderr=log)
         running[sid + part] = p
-        p.wait()
+        leash.wait(p)
     if sid in gone:
         return
     if part:
@@ -128,12 +208,13 @@ def busy(d):
 def again(sid, *stages):
     """Listen again. The finished song stays playable and fixable until the new version is ready."""
     d = folder(sid)
-    if busy(d):
-        raise HTTPException(409, "This song is already being processed.")
-    if (d / "cache").is_dir():
-        with lock(sid):
-            start_over(sid, stages)
-    enqueue(sid)
+    with gate:
+        if busy(d):
+            raise HTTPException(409, "This song is already being processed.")
+        if (d / "cache").is_dir():
+            with lock(sid):
+                start_over(sid, stages)
+        enqueue(sid)
     return {"ok": True}
 
 
@@ -147,14 +228,72 @@ def enqueue(sid):
 
 @app.on_event("startup")
 def boot():
+    shutil.rmtree(DATA / "incoming", ignore_errors=True)
+    for p in (DATA / "learned.json", DATA / "corrections.json"):
+        mend(p)
     for d in list(LIBRARY.iterdir()):           # anything left half done when the app was closed
-        s = jload(d / "status.json", {})
-        if s.get("state") in ("working", "queued", "fetching"):
-            Song(d.name).status("failed", "ready" if (d / "song.json").exists() else "failed",
-                                "Stopped when Woodshed was closed. Finished steps are kept.")
-        if video_busy(d):
-            jsave(d / "video" / "status.json", {"state": "failed", "error": "Stopped when Woodshed was closed."})
+        if not d.is_dir():
+            continue
+        try:
+            repair(d)
+            s, ready = jload(d / "status.json", {}), (d / "song.json").exists()
+            if s.get("state") in ("working", "queued", "fetching"):
+                Song(d.name).status("failed", "ready" if ready else "failed",
+                                    "Stopped when Woodshed was closed. Finished steps are kept.")
+            elif not ready and s.get("state") != "failed":      # without this the page would offer no way on
+                Song(d.name).status("failed", "failed", "A saved file was damaged. Try again to rebuild this song.")
+            if video_busy(d):
+                jsave(d / "video" / "status.json", {"state": "failed", "error": "Stopped when Woodshed was closed."})
+        except Exception:                       # one song in trouble must not stop the app
+            traceback.print_exc()
     threading.Thread(target=worker, daemon=True).start()
+
+
+def mend(p, quick=True):
+    """A power cut can leave a saved file full of zeros. Set it aside, so it cannot stop the app or hide the library.
+    Says whether it had to."""
+    try:
+        with p.open("rb") as f:                          # for a big file its two ends tell, so starting stays quick
+            whole = quick and p.stat().st_size > 100_000 and f.read(1) in b"{[" and f.seek(-1, 2) and f.read(1) in b"}]"
+        whole or jload(p)
+    except ValueError:
+        try:
+            p.replace(p.with_name(p.name + ".broken"))
+            return True
+        except OSError:                                  # another program has it open: next time
+            pass
+    except OSError:
+        pass
+    return False
+
+
+def recall(d):
+    """After damage to the saved fixes, go back to the ones before the latest. They are kept for undo."""
+    hist = jload(d / "undo.json", [])
+    if hist:
+        jsave(d / "fixes.json", hist.pop()["fixes"])
+        jsave(d / "undo.json", hist)
+
+
+def repair(d):
+    """Put back a damaged tab or song details from what is left."""
+    hurt = [p for q in ("", "video/", "cache*/") for p in d.glob(q + "*.json") if mend(p)]
+    if d / "fixes.json" in hurt:
+        recall(d)
+    if (d / "meta.json").exists() and not (d / "song.json.broken").exists():
+        return
+    s = jload(d / "song.json")
+    if not s and (d / "cache" / "notes.json").exists():
+        try:
+            s = finish(d.name)
+            (d / "song.json.broken").unlink(missing_ok=True)
+        except Exception:
+            traceback.print_exc()
+            Song(d.name).status("failed", "failed", "A saved file was damaged. Try again to rebuild this song.")
+    if not (d / "meta.json").exists() and (s or (d / "song.wav").exists()):
+        yt = d.name[3:] if d.name.startswith("yt-") else None
+        jsave(d / "meta.json", {"title": "Unnamed song", "artist": "", "youtube": yt, "added": time.time(),
+                                **{k: s[k] for k in ("title", "artist", "duration") if s and s.get(k)}})
 
 
 def progress_of(d):
@@ -173,13 +312,15 @@ def progress_of(d):
 def songs():
     out = []
     for d in LIBRARY.iterdir():
-        m = jload(d / "meta.json")
+        try:
+            m, sm, s = jload(d / "meta.json"), jload(d / "summary.json"), progress_of(d)
+        except ValueError:                          # one damaged song must not hide the others
+            repair(d)
+            continue
         if not m:
             continue
-        s = progress_of(d)
         row = {"id": d.name, **{k: m.get(k) for k in ("title", "artist", "duration", "youtube", "added")},
                "status": s, "ready": (d / "song.json").exists(), "draft": is_draft(d)}
-        sm = jload(d / "summary.json")
         if sm:
             row.update(sm)
         out.append(row)
@@ -188,11 +329,9 @@ def songs():
 
 @app.post("/api/resolve")
 def resolve(text: str = Body(embed=True)):
-    if not text.strip():
-        raise HTTPException(400, "Paste a link or type a song name.")
     try:
         return ingest.resolve(text)
-    except (ValueError, RuntimeError) as e:
+    except Plain as e:
         raise HTTPException(400, str(e))
     except Exception:
         raise HTTPException(502, "Could not reach the site. Check your internet connection and try again.")
@@ -205,16 +344,23 @@ def add(youtube: str = Body(embed=True), title: str = Body("", embed=True)):
         raise HTTPException(400, "That is not a YouTube video.")
     sid = "yt-" + vid
     d = LIBRARY / sid
+    t, a = ingest.split_title(title[:300])
+    with gate:
+        if r := there(sid):
+            return r
+        d.mkdir(parents=True, exist_ok=True)
+        jsave(d / "meta.json", {**{"title": t or "New song", "artist": a}, **jload(d / "meta.json", {}), "youtube": vid,
+                                "added": time.time()})
+        enqueue(sid)
+    return {"id": sid}
+
+
+def there(sid):
+    """The answer for a song that is already in the library or on its way."""
+    d = LIBRARY / sid
     if (d / "song.json").exists() and (busy(d) or not is_draft(d)):   # an unfinished draft carries on instead
         return {"id": sid, "existing": True}
-    if busy(d):
-        return {"id": sid}
-    d.mkdir(parents=True, exist_ok=True)
-    t, a = ingest.split_title(title)
-    jsave(d / "meta.json", {**{"title": t or "New song", "artist": a}, **jload(d / "meta.json", {}), "youtube": vid,
-                            "added": time.time()})
-    enqueue(sid)
-    return {"id": sid}
+    return {"id": sid} if busy(d) else None
 
 
 @app.post("/api/upload")
@@ -224,34 +370,39 @@ def upload(file: UploadFile = File(...)):
         raise HTTPException(413, "That file is over 200 MB.")
     sid = "file-" + hashlib.sha1(data).hexdigest()[:12]
     d = LIBRARY / sid
-    if (d / "song.json").exists() and (busy(d) or not is_draft(d)):   # an unfinished draft carries on instead
-        return {"id": sid, "existing": True}
-    if busy(d):
-        return {"id": sid}
-    d.mkdir(parents=True, exist_ok=True)
-    src = d / "source.bin"
-    src.write_bytes(data)
+    if r := there(sid):
+        return r
+    (DATA / "incoming").mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(dir=DATA / "incoming"))       # aside, so a bad or repeated file cannot harm a song
     try:
-        ingest.to_wav(src, d / "song.wav")
-    except RuntimeError as e:
-        shutil.rmtree(d)
+        (tmp / "source.bin").write_bytes(data)
+        ingest.to_wav(tmp / "source.bin", tmp / "song.wav")
+        long = ingest.check(tmp / "song.wav")
+        t, a = ingest.split_title(Path(file.filename or "").stem.replace("_", " ")[:300])
+        with gate:
+            if r := there(sid):
+                return r
+            d.mkdir(parents=True, exist_ok=True)
+            (tmp / "song.wav").replace(d / "song.wav")
+            jsave(d / "meta.json", {"title": t or "New song", "artist": a, "added": time.time(), "duration": long})
+            enqueue(sid)
+    except Plain as e:
         raise HTTPException(400, str(e))
-    src.unlink()
-    import soundfile as sf
-    t, a = ingest.split_title(Path(file.filename or "Song").stem.replace("_", " "))
-    long = sf.info(str(d / "song.wav")).duration
-    if long > 900:
-        shutil.rmtree(d)
-        raise HTTPException(413, "That recording is longer than 15 minutes. Cut out the song you want first.")
-    jsave(d / "meta.json", {"title": t, "artist": a, "added": time.time(), "duration": long})
-    enqueue(sid)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return {"id": sid}
 
 
 @app.get("/api/songs/{sid}")
 def song(sid: str):
     d = folder(sid)
-    s = jload(d / "song.json")
+    try:
+        s = jload(d / "song.json")
+    except ValueError:                                  # damaged in the middle, which the quick look at the start misses
+        with lock(sid):
+            mend(d / "song.json", quick=False)
+        repair(d)
+        s = jload(d / "song.json")
     if not s:
         raise HTTPException(409, "This song is still being worked out.")
     if s.get("version", 0) < VERSION and not busy(d) and (d / "cache" / "notes.json").exists():
@@ -259,6 +410,11 @@ def song(sid: str):
             s = finish(sid)                             # made by an older Woodshed: a few seconds bring it up to date
         except Exception:
             traceback.print_exc()                       # the old tab still opens
+    lost = d / "fixes.json.broken"
+    if lost.exists():                                   # said once
+        with contextlib.suppress(OSError):
+            lost.replace(d / "fixes.json.damaged")
+        s = {**s, "notice": "Your saved fixes were damaged. Check this song: at least the latest fix may be missing."}
     return {**s, "draft": is_draft(d)}
 
 
@@ -270,9 +426,10 @@ def status(sid: str):
 
 @app.post("/api/songs/{sid}/retry")
 def retry(sid: str):
-    if busy(folder(sid)):
-        return {"ok": True}
-    enqueue(sid)
+    d = folder(sid)
+    with gate:
+        if not busy(d):
+            enqueue(sid)
     return {"ok": True}
 
 
@@ -298,6 +455,8 @@ def meta(sid: str, title: str = Body(embed=True), artist: str = Body(embed=True)
 def fix(sid: str, body: dict = Body(...)):
     """Save one correction and rebuild the tab. The last 200 states are kept for undo."""
     d = folder(sid)
+    if not (d / "song.json").exists():
+        raise HTTPException(409, "This song is still being worked out.")
     with lock(sid):
         old = jload(d / "fixes.json", {})
         hist = jload(d / "undo.json", [])
@@ -310,6 +469,10 @@ def fix(sid: str, body: dict = Body(...)):
             fx = last["fixes"]
             out = build(sid, fx)
         else:
+            try:                                        # invalid numbers or letters would make the song unreadable
+                body = json.loads(json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf8", "replace"))
+            except ValueError:
+                raise HTTPException(400, "That could not be saved: one of its numbers is not valid.")
             fx = json.loads(json.dumps(old))
             now = jload(d / "song.json")
             # Keep the tuning and capo on screen, so an update to the app cannot change them under a small fix.
@@ -319,10 +482,10 @@ def fix(sid: str, body: dict = Body(...)):
                 out = build(sid, fx)
                 check_placed(body, out)
                 if body.get("kind") in ("note", "add") and set(out["unplaced"]) - set(now.get("unplaced", [])):
-                    raise ValueError("it would push out another note you fixed on the same string")
-            except (KeyError, ValueError, TypeError, StopIteration, IndexError) as e:
+                    raise Plain("it would push out another note you fixed on the same string")
+            except (KeyError, ValueError, TypeError, StopIteration, IndexError, AttributeError, OverflowError) as e:
                 learn.forget(back)
-                raise HTTPException(400, f"That could not be saved: {e or 'it no longer matches this song'}.")
+                raise HTTPException(400, f"That could not be saved: {why(e, 'it does not match this song')}.")
             hist = (hist + [{"fixes": old, "back": back}])[-200:]
         jsave(d / "undo.json", hist)
         jsave(d / "fixes.json", fx)
@@ -337,7 +500,7 @@ def check_placed(body, out):
     t = float(body["t"] if body["kind"] == "add" else body["key"].split(":")[1])
     if not any(n["string"] == int(body["string"]) and n["fret"] == int(body["fret"]) and abs(n["t"] - t) < 0.08
                for v in out["versions"].values() for n in v["full"]):
-        raise ValueError("another note is already on that string at the same moment")
+        raise Plain("another note is already on that string at the same moment")
 
 
 @app.get("/api/shapes")
@@ -353,8 +516,11 @@ def chord_shapes(label: str, tuning: str = "Standard", capo: int = 0):
 def compare(sid: str, text: str = Body(embed=True)):
     """Check the song against a tab or chord sheet the user pasted."""
     d = folder(sid)
+    song = jload(d / "song.json")
+    if not song:
+        raise HTTPException(409, "This song is still being worked out.")
     try:
-        return imports.compare_text(text, jload(d / "song.json"))
+        return imports.compare_text(text, song)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -376,10 +542,13 @@ def video_get(sid: str, link: str = Body("", embed=True)):
     vid = ingest.youtube_id(link) if link.strip() else jload(d / "meta.json", {}).get("youtube")
     if not vid:
         raise HTTPException(400, "Paste a YouTube link to a video that shows the guitar neck.")
-    if video_busy(d):
-        raise HTTPException(409, "A video is already being worked on for this song.")
-    (d / "video").mkdir(exist_ok=True)
-    jsave(d / "video" / "status.json", {"state": "working", "label": "Downloading the video"})
+    if not (d / "song.json").exists():
+        raise HTTPException(409, "Wait until the song is ready, then add a video.")
+    with gate:
+        if video_busy(d):
+            raise HTTPException(409, "A video is already being worked on for this song.")
+        (d / "video").mkdir(exist_ok=True)
+        jsave(d / "video" / "status.json", {"state": "working", "label": "Downloading the video"})
 
     def go():
         from . import watch
@@ -391,7 +560,7 @@ def video_get(sid: str, link: str = Body("", embed=True)):
             run(WATCH + [sid], d, sid, "video")
             state = None
         except Exception as e:
-            state = {"state": "failed", "error": str(e)[:300]}
+            state = {"state": "failed", "error": why(e, "The video could not be downloaded. Check your internet connection, then try again.")[:300]}
         running.pop(sid + "video", None)
         if sid in gone:
             sweep(sid)
@@ -414,26 +583,33 @@ def video_frame(sid: str, t: float = 0, corners: str = ""):
         if corners:
             v = [float(x) for x in corners.split(",")]
             if len(v) != 8 or not all(-1 < x < 2 for x in v):
-                raise ValueError("Mark all four corners.")
+                raise Plain("Mark all four corners.")
             watch.draw_frets(im, list(zip(v[::2], v[1::2])))
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, why(e, "Mark all four corners."))
     return Response(cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes(), media_type="image/jpeg")
+
+
+def area(c):
+    return abs(sum(x * v - u * y for (x, y), (u, v) in zip(c, c[1:] + c[:1]))) / 2
 
 
 @app.post("/api/songs/{sid}/video/marks")
 def video_marks(sid: str, marks: list = Body(embed=True)):
     d = folder(sid)
-    if video_busy(d) or not (d / "video" / "clip.mp4").exists():
+    if video_busy(d) or not all((d / f).exists() for f in ("song.json", "video/clip.mp4")):
         raise HTTPException(409, "The video is not ready.")
     try:
         clean = [{"t": float(m["t"]), "corners": [[min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))]
                                                   for x, y in m["corners"]]} for m in marks[:6]]
-        assert clean and all(len(m["corners"]) == 4 for m in clean)
-    except (AssertionError, KeyError, TypeError, ValueError):
+        assert clean and all(len(m["corners"]) == 4 and 0 <= m["t"] < math.inf and area(m["corners"]) > 1e-4 for m in clean)
+    except (AssertionError, KeyError, TypeError, ValueError, OverflowError):
         raise HTTPException(400, "Mark all four corners.")
-    jsave(d / "video" / "marks.json", clean)
-    jsave(d / "video" / "status.json", {"state": "working", "label": "Matching the video to the song"})
+    with gate:
+        if video_busy(d):
+            raise HTTPException(409, "The video is not ready.")
+        jsave(d / "video" / "marks.json", clean)
+        jsave(d / "video" / "status.json", {"state": "working", "label": "Matching the video to the song"})
     threading.Thread(target=run, args=(WATCH + [sid], d, sid, "video"),
                      daemon=True).start()
     return {"ok": True}
@@ -455,6 +631,8 @@ def remove(sid: str):
     for _ in range(30):                             # all or nothing: a file still open must not leave half a song
         try:
             d.rename(trash / f"{sid}-{int(time.time())}")
+            return {"ok": True}
+        except FileNotFoundError:                   # a second click got here first
             return {"ok": True}
         except OSError:
             time.sleep(0.2)

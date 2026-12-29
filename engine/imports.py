@@ -4,7 +4,7 @@ import difflib
 import re
 
 from . import shapes
-from .config import NOTE_NAMES
+from .config import NOTE_NAMES, Plain
 
 CHORD = re.compile(r"^\(?[A-G][#b]?(?:maj|min|m|M|dim|aug|sus|add|\+|°)?\d{0,2}(?:sus[24]?|add\d+|maj\d+|b5|#9|b9)*(?:/[A-G][#b]?)?\)?$")
 LINE = re.compile(r"^\s*([A-Ga-g][#b]?)?\s*[|:]?([-\d\s|hpbrsx/\\~()<>*.=^vtPMTL]{6,})$")
@@ -46,11 +46,11 @@ def _run(seq):
 
 def compare_text(text, song):
     if len(text) > 400_000:
-        raise ValueError("That is too long to be one song.")
+        raise Plain("That is too long to be one song.")
     chords = chord_lines(text)
     tab = tab_notes(text, song["tuning"]["strings"])
     if not chords and len(tab) < 6:
-        raise ValueError("I could not find chords or tab lines in that text. Paste the whole tab, with its six string lines.")
+        raise Plain("I could not find chords or tab lines in that text. Paste the whole tab, with its six string lines.")
     res = {"chords": None, "tab": None}
     m = re.search(r"capo[^\d\n]{0,12}(\d{1,2})", text, re.I)
     capo = int(m[1]) if m else None

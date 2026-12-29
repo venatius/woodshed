@@ -13,7 +13,9 @@ export const h = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c)
   return e
 }
+export const DEMO = !!window.WOODSHED_DEMO            // set only in the online demo, which has no server
 export async function api(path, method = 'GET', body) {
+  if (DEMO) return (await import('./demo.js')).api(path, method, body)
   let r
   try {
     r = await fetch('/api' + path, {method, headers: body && !(body instanceof FormData) ? {'Content-Type': 'application/json'} : {}, body: body instanceof FormData ? body : body && JSON.stringify(body)})

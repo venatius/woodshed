@@ -23,8 +23,8 @@ from pathlib import Path
 import numpy as np
 from filelock import FileLock
 
-from . import arrange, blend, check, form, fretting, harmony, patterns, rhythm, shapes
-from .config import DATA, LIBRARY, TUNINGS
+from . import arrange, blend, check, form, fretting, harmony, learn, patterns, rhythm, shapes
+from .config import DATA, LIBRARY, TUNINGS, Plain, why
 
 VERSION = 2              # raise it when the tab is built differently: older songs are then rebuilt when opened
 STAGES = [("separate", "Separating the instruments"), ("rhythm", "Finding the beat"),
@@ -48,8 +48,8 @@ def jload(p, default=None):
             return json.loads(p.read_text("utf8"))
         except FileNotFoundError:
             return default
-        except (PermissionError, json.JSONDecodeError):
-            if k == 19:
+        except (PermissionError, ValueError) as e:  # saving swaps whole files in, so a broken one stays broken
+            if k == 19 or (k > 2 and isinstance(e, ValueError)):
                 raise
             time.sleep(0.05)
 
@@ -57,7 +57,7 @@ def jload(p, default=None):
 def jsave(p, d):
     p = Path(p)
     tmp = p.with_name(f"{p.stem}.{os.getpid()}-{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=lambda o: o.item()), "utf8")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=lambda o: o.item()), "utf8", "replace")
     for k in range(40):                 # a page reading the old file blocks this briefly on Windows
         try:
             return tmp.replace(p)
@@ -151,7 +151,7 @@ def write_web(stems, web):
                                   str(stems / "other.wav"), "-filter_complex", "amix=inputs=2:normalize=0", *enc,
                                   str(new("rest"))]))
     if any([j.wait() for j in jobs]):
-        raise RuntimeError("The playback files could not be written. Check that the disk is not full, then try again.")
+        raise Plain("The playback files could not be written. Check that the disk is not full, then try again.")
     for s in ("guitar", "vocals", "bass", "drums", "rest"):
         for k in range(100):                         # Windows refuses while the old file is being sent to the page
             try:
@@ -159,7 +159,7 @@ def write_web(stems, web):
                 break
             except PermissionError:
                 if k == 99:
-                    raise RuntimeError("The playback files are in use. Pause the song, then try again.")
+                    raise Plain("The playback files are in use. Pause the song, then try again.")
                 time.sleep(0.1)
 
 
@@ -170,7 +170,8 @@ def do_separate(song):
                         str(stems), str(prog)],
                        cwd=Path(__file__).parents[1], capture_output=True, text=True, encoding="utf8", errors="replace")
     if p.returncode or not (stems / "guitar.wav").exists():
-        raise RuntimeError("Separating the instruments failed: " + (p.stderr or "")[-300:])
+        print((p.stderr or "")[-3000:], flush=True)
+        raise Plain("The instruments could not be separated. Close other apps to free memory, then try again.")
     how = jload(prog, {})
     prog.unlink(missing_ok=True)
     write_web(stems, song.dir / "web")
@@ -402,7 +403,9 @@ def analyse(sid, listen=True):
     with lock(sid):                                 # read inside the lock, or a fix being saved right now is lost
         fx = jload(d / "fixes.json", {})
         if fx.get("setup", {}).get("auto"):         # only the user's own choice outlasts a fresh listen
-            fx.pop("setup")
+            was, now = fx.pop("setup"), build(sid, fx)
+            if (now["tuning"]["name"], now["capo"]) != (was["tuning"], was["capo"]):
+                learn.unplace(fx)
             jsave(d / "fixes.json", fx)
     out = finish(sid)
     song.status("done", "ready")
@@ -722,5 +725,5 @@ if __name__ == "__main__":
         analyse(sid)
     except Exception as e:
         traceback.print_exc()
-        Song(sid).status("failed", "failed", str(e) or e.__class__.__name__)
+        Song(sid).status("failed", "failed", why(e))
         sys.exit(1)

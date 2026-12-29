@@ -1,0 +1,7 @@
+/* Only the online demo loads this. These recordings hold nothing but guitar, and there is no video to watch. */
+.top [aria-label="Watch the hands in a video"],.mix label:has([data-stem=vocals],[data-stem=bass],[data-stem=drums],[data-stem=rest]){display:none}
+.lead{color:var(--ink2);font-size:17px;margin-top:24px;max-width:56ch}
+.about{padding-bottom:96px}
+.about h2{font-size:20px;line-height:1.2;margin-bottom:12px}
+.about a{color:inherit}
+.home .list{padding-bottom:56px}

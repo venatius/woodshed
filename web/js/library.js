@@ -1,4 +1,4 @@
-import {app, api, h, toast, theme, popover, closePop, store, swap} from './app.js'
+import {app, api, h, toast, theme, popover, closePop, store, swap, DEMO} from './app.js'
 import {icon} from './icons.js'
 import {stage} from './strings.js'
 import {finishOf, wear} from './finish.js'
@@ -18,6 +18,11 @@ const head = page => {
   return h('header', {class: 'nav'}, h('a', {href: '#/', class: 'brand'}, mark.firstChild, 'Woodshed'),
     h('nav', {}, h('a', {href: '#/progress', 'aria-current': page === 'progress' ? 'page' : null}, 'Accuracy'), tb))
 }
+
+const credit = () => h('section', {class: 'about wrap'}, h('h2', {}, 'About these recordings'),
+  h('p', {class: 'hint'}, 'They come from ', h('a', {href: 'https://guitarset.weebly.com/'}, 'GuitarSet'), ' by Xi, Bittner, Pauwels, Ye and Bello, used under ', h('a', {href: 'https://creativecommons.org/licenses/by/4.0/'}, 'CC BY 4.0'), '. For each one, a player’s chords and solo were mixed together, cut to the same length, and passed through Woodshed’s instrument separation. They hold only guitar, so there are no lyrics and no other instruments to turn up or down.'),
+  h('p', {class: 'hint'}, 'Style and key in the names are GuitarSet’s. The tab, chords and key in the player are what Woodshed heard, mistakes included. The tuning starts at standard with no capo, which is how they were played.'),
+  h('p', {class: 'hint'}, 'Changes you make last until you close or reload the page. Licences: ', ...[['Instrument-Sans-OFL', 'Instrument Sans'], ['Lucide-ISC', 'Lucide icons'], ['Signalsmith-Stretch-MIT', 'Signalsmith Stretch']].flatMap(([f, n], i) => [i ? ', ' : '', h('a', {href: `licenses/${f}.txt`}, n)]), '.'))
 
 export async function library() {
   document.title = 'Woodshed'
@@ -70,7 +75,7 @@ export async function library() {
     return h('div', {class: 'row in' + (s.ready ? ' ready' : ''), style: `--rd:${rd};--rl:${rl};--k:${Math.min(i, 6)}`}, pic,
       h('div', {style: 'min-width:0'}, s.ready ? h('button', {class: 't', onclick: open}, s.title) : h('span', {class: 't', style: 'display:block'}, s.title), h('small', {}, s.artist || (s.ready ? '' : 'New song'))), mid,
       h('div', {class: 'meta hide num'}, s.tuning ? h('span', {}, `${s.tuning}${s.capo ? `, capo ${s.capo}` : ''}`, h('br'), `${s.key}, ${Math.round(s.bpm)} bpm`) : mins(s.duration)),
-      h('button', {class: 'ico', 'aria-label': 'Remove ' + s.title, onclick: e => popover(e.currentTarget, [h('h3', {}, 'Remove this song?'), h('p', {}, 'It moves to the trash folder inside Woodshed’s data folder, with your fixes.'),
+      DEMO ? null : h('button', {class: 'ico', 'aria-label': 'Remove ' + s.title, onclick: e => popover(e.currentTarget, [h('h3', {}, 'Remove this song?'), h('p', {}, 'It moves to the trash folder inside Woodshed’s data folder, with your fixes.'),
         h('div', {class: 'foot'}, h('button', {class: 'btn', onclick: closePop}, 'Keep it'), h('button', {class: 'btn main', onclick: () => { closePop(); api('/songs/' + s.id, 'DELETE').then(refresh, x => toast(x.message)) }}, 'Remove'))])}, icon('trash')))
   }
   let shown = '', offline = false, first = true
@@ -89,7 +94,7 @@ export async function library() {
     } catch (x) { offline = true; fail(x.message); timer = setTimeout(refresh, 4000) }
   }
   // Only the rows that changed are replaced, and the one in use keeps its place, so nothing slips from under a click or a Tab.
-  const rows = new Map(), title = h('h2', {}, 'Your songs'), none = h('p', {class: 'hint'}, 'Your songs appear here once they have been listened to.')
+  const rows = new Map(), title = h('h2', {}, DEMO ? 'Demo recordings' : 'Your songs'), none = h('p', {class: 'hint'}, 'Your songs appear here once they have been listened to.')
   function paint(s) {
     const next = s.map((x, i) => {
       const sig = JSON.stringify(x), core = JSON.stringify({...x, status: 0, draft: 0}), old = rows.get(x.id)
@@ -124,12 +129,13 @@ export async function library() {
   }
   const root = h('div', {class: 'home'}, head(), h('main', {}, h('section', {class: 'hero'}, h('div', {class: 'wrap split'}, h('div', {},
     h('h1', {class: 'in'}, 'Hear a song, play its guitar part'),
-    h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
-    h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err), again), h('div', {class: 'wrap'}, picks),
-    h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list))
+    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'This is a demo. Open a recording and use the real player: tab, neck, chords, fingerstyle, loop and speed. Adding your own songs needs the ', h('a', {href: 'https://github.com/venatius/woodshed'}, 'full version of Woodshed'), ', which runs on a computer.'), err]
+      : [h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
+        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), again), h('div', {class: 'wrap'}, picks),
+    h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list, DEMO && credit()))
   const over = e => { e.preventDefault(); root.classList.add('drag') }, out = e => { if (!e.relatedTarget) root.classList.remove('drag') }
   const drop = e => { e.preventDefault(); root.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) send(f) }
-  addEventListener('dragover', over); addEventListener('dragleave', out); addEventListener('drop', drop)
+  if (!DEMO) addEventListener('dragover', over), addEventListener('dragleave', out), addEventListener('drop', drop)
   await swap(root); strings = stage(cv); refresh()
   return () => { dead = true; strings?.close(); clearTimeout(timer); removeEventListener('dragover', over); removeEventListener('dragleave', out); removeEventListener('drop', drop) }
 }
@@ -146,7 +152,7 @@ export async function progressPage(here = () => true) {
     h('section', {}, h('h2', {}, 'Test scores'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Measured on GuitarSet, real guitar recordings where the right string and fret of every note is known. These are clean recordings of one guitar with the tuning already set, so full songs, and songs where the capo is guessed wrong, score lower.'),
       r.bench.length ? h('table', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What changed'), h('th', {class: 'n'}, 'Right notes'), h('th', {class: 'n'}, 'Right string and fret')),
         ...r.bench.map(b => h('tr', {}, h('td', {class: 'num'}, b.date), h('td', {}, b.note), h('td', {class: 'n'}, pct(b.notes)), h('td', {class: 'n'}, pct(b.fretting))))) : h('p', {class: 'hint'}, 'No test runs yet.')),
-    h('section', {}, h('h2', {}, 'What you have taught it'), fixes.length ? h('table', {}, ...fixes.map(([k, v]) => h('tr', {}, h('td', {}, names[k] || k), h('td', {class: 'n'}, v)))) : h('p', {class: 'hint'}, 'No fixes yet. Click any note or chord in a song to correct it.')),
+    ...(DEMO ? [] : [h('section', {}, h('h2', {}, 'What you have taught it'), fixes.length ? h('table', {}, ...fixes.map(([k, v]) => h('tr', {}, h('td', {}, names[k] || k), h('td', {class: 'n'}, v)))) : h('p', {class: 'hint'}, 'No fixes yet. Click any note or chord in a song to correct it.')),
     h('section', {}, h('h2', {}, 'Suggested upgrades'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Woodshed never changes its own code. Copy a suggestion if you want it made.'),
-      ...(r.suggestions.length ? r.suggestions.map(t => h('div', {class: 'tip'}, h('b', {}, t.title), h('span', {}, t.why), h('button', {class: 'btn', onclick: () => navigator.clipboard.writeText(`${t.title}. ${t.why} ${t.change} Keep the change only if the test score goes up.`).then(() => toast('Copied'))}, 'Copy suggestion'))) : [h('p', {class: 'hint'}, 'None yet. They appear once your fixes show a pattern.')])))))
+      ...(r.suggestions.length ? r.suggestions.map(t => h('div', {class: 'tip'}, h('b', {}, t.title), h('span', {}, t.why), h('button', {class: 'btn', onclick: () => navigator.clipboard.writeText(`${t.title}. ${t.why} ${t.change} Keep the change only if the test score goes up.`).then(() => toast('Copied'))}, 'Copy suggestion'))) : [h('p', {class: 'hint'}, 'None yet. They appear once your fixes show a pattern.')]))]))))
 }

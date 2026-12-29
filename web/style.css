@@ -119,7 +119,8 @@ h1,h2,h3,p{margin:0;font-weight:500}
 .seg button:hover,.seg button[aria-pressed=true]{color:var(--ink)}
 .seg .thumb{position:absolute;left:0;top:4px;height:28px;border-radius:6px;background:var(--raise);box-shadow:inset 0 1px 0 var(--hi),0 0 0 1px var(--line);transition:transform .3s var(--ease);transform-origin:left}
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 288px;min-height:0;gap:8px;padding:0 8px}
-.score{overflow-y:auto;overflow-x:hidden;padding:8px 24px 0;background:var(--sheet);border-radius:16px;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;position:relative;box-shadow:inset 0 0 0 1px var(--line)}
+/* The tab has thousands of parts. contain, and a scrollbar that never comes and goes, stop the rest of the page (the clock, every second) from laying all of them out again. */
+.score{contain:strict;overflow-y:scroll;overflow-x:hidden;padding:8px 24px 0;background:var(--sheet);border-radius:16px;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;position:relative;box-shadow:inset 0 0 0 1px var(--line)}
 .score:focus-visible{outline-offset:-2px;border-radius:16px}
 .score::after{content:"";display:block;height:50vh}
 .sys{display:block;width:100%;overflow:visible;transition:opacity .4s var(--ease);contain:layout style}
@@ -277,6 +278,7 @@ kbd{font:500 12px var(--ui);background:var(--raise);border-radius:6px;padding:4p
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.24s;animation-timing-function:var(--ease)}
 ::view-transition-group(art){animation-duration:.42s;animation-timing-function:var(--ease)}
 
+@media(min-width:901px){.side{contain:strict}}
 @media(max-width:1240px){.setup .opt{display:none}.mix label{width:60px}}
 @media(max-width:1080px){.stage{grid-template-columns:minmax(0,1fr) 248px}.dock{grid-template-columns:auto minmax(0,1fr)}.dock .mix{grid-column:1/-1;justify-content:stretch}.mix label{flex:1}.dock .right{justify-content:flex-end}.now .cn{font-size:34px}.dia{width:100px}}
 @media(max-width:900px){

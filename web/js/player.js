@@ -4,6 +4,9 @@ import SignalsmithStretch from '../vendor/SignalsmithStretch.mjs'
 // Channels: guitar L/R, vocals, bass, drums, rest L/R
 const LAYOUT = {guitar: [0, 1], vocals: [2], bass: [3], drums: [4], rest: [5, 6]}
 
+// Tells the server a song is playing, so work on other songs steps back. It forgets after 12 seconds.
+const tell = () => window.WOODSHED_DEMO || fetch('/api/playing', {method: 'POST'}).catch(() => {})
+
 export class Player {
   constructor() {
     this.rate = 1; this.playing = false; this.pos = 0; this.loop = null; this.vol = {guitar: 1, vocals: 1, bass: 1, drums: 1, rest: 1}; this.onloop = null
@@ -16,7 +19,7 @@ export class Player {
     const chans = new Array(7)
     let done = 0
     await Promise.all(Object.entries(LAYOUT).map(async ([stem, idx]) => {
-      const r = await fetch(`/audio/${id}/${stem}.ogg?v=${version}`)
+      const r = await fetch(window.WOODSHED_DEMO ? `audio/${id}/${stem}.flac` : `/audio/${id}/${stem}.ogg?v=${version}`)
       if (!r.ok) throw new Error('The audio for this song is missing.')
       const b = await this.ctx.decodeAudioData(await r.arrayBuffer())
       if (idx.length === 2) {
@@ -82,9 +85,11 @@ export class Player {
       at += clicks.n * clicks.gap / this.rate
     }
     this.startAt = at; this.playing = true
+    tell(); clearInterval(this.telling); this.telling = setInterval(tell, 4000)
     this.plan(at, this.pos)
   }
   pause() {
+    clearInterval(this.telling)
     this.starting = false
     if (!this.playing) return
     const t = this.time; this.playing = false; this.pos = t

@@ -2,12 +2,16 @@
 from __future__ import annotations
 import contextlib
 import io
+from bisect import bisect_left
 from collections import defaultdict
 
 import numpy as np
 
 from . import shapes
 from .config import NOTE_NAMES, TUNINGS
+from .fretting import group
+
+STANDARD = TUNINGS["Standard"]
 
 
 def recognise(path):
@@ -77,47 +81,72 @@ def tuning_cents(y, sr):
     return float(librosa.estimate_tuning(y=y, sr=sr, n_fft=8192, resolution=0.01)) * 100
 
 
+# Fitted on GuitarSet players 00-03 as recorded, and moved up and down as if played with a capo or a lower tuning.
+# Standard with no capo costs nothing, so anything else has to be earned.
+SETUP = {"open": 2.4, "movable": 0.6, "lowest": 13.0, "under": 1.3, "too_low": 2.3, "capo": 0.5, "capo_fret": 0.04}
+DOWN = {"Standard": 0, "Half step down": 0.45, "Whole step down": 0.66, "Drop D": 0.72,
+        "Drop D, half step down": 1.1, "Drop C": 1.3, "Two whole steps down": 0.84}
+
+
 def setups(chords, notes):
     """Rank tuning and capo combinations. Returns best first with a readable reason."""
-    dur = defaultdict(float)
-    for c in chords:
-        p = shapes.parse(c["label"])
-        if p:
-            dur[p] += c["end"] - c["start"]
-    tot = sum(dur.values()) or 1
-    midis = np.array([n["midi"] for n in notes if n.get("conf", 1) > 0.45]) if notes else np.array([])
+    dur, count, rung = defaultdict(float), defaultdict(int), defaultdict(lambda: defaultdict(int))
+    midis = np.array([n["midi"] for n in notes if n.get("conf", 1) > 0.45])
     # Bass guitar leaks in as a lone low pitch. A guitar tuned that low also plays the fifth above it.
     for m in range(24, 39):
         if (midis == m).any() and np.sum(midis == m + 7) < 0.2 * np.sum(midis == m):
             midis = midis[midis != m]
-    # Open shapes point to a capo only when chords are strummed. Riffs and lead playing sit anywhere on the neck.
-    on = np.sort([n["t"] for n in notes if n.get("conf", 1) > 0.6]) if notes else np.array([])
-    size = np.diff(np.flatnonzero(np.r_[True, np.diff(on) > 0.045, True])) if len(on) else np.array([])
-    strum = float(np.clip((np.mean(size >= 4) - 0.04) / 0.08, 0.3, 1)) if len(size) >= 40 else 1.0
+    strums = [g for g in group([n for n in notes if n.get("conf", 1) > 0.6]) if len(g) >= 3]
+    at = [g[0]["t"] for g in strums]
+    for c in chords:
+        p = shapes.parse(c["label"])
+        if p:
+            dur[p[:2]] += c["end"] - c["start"]
+            for g in strums[bisect_left(at, c["start"] - 0.05):bisect_left(at, c["end"] - 0.05)]:
+                count[p[:2]] += 1
+                for m in {n["midi"] for n in g}:
+                    rung[p[:2]][m] += 1
+    tot, played, w = sum(dur.values()) or 1, sum(count.values()), SETUP
+
+    def same(k, shape, up):
+        """How alike the strums of a chord are to a shape moved up by `up`: 1 is note for note."""
+        want = {STANDARD[s] + up + f for s, f in enumerate(shape) if f is not None}
+        both = sum(rung[k][m] for m in want) / count[k]
+        return both / (sum(rung[k].values()) / count[k] + len(want) - both)
+
+    def as_barre(k):
+        """The same for the plain barre chords of that name, with the root on either low string."""
+        at_fret = [((k[0] - 4 - 5 * s) % 12, t[k[1]]) for s, t in shapes.MOVABLE.items() if k[1] in t]
+        return max((same(k, t, f) for f, t in at_fret if f), default=0)
+    barre = {k: as_barre(k) for k in count}
     res = []
     for tn, tun in TUNINGS.items():
         for capo in range(0, 8 if tn == "Standard" else 1):
-            low = tun[0] + capo
+            low, sh = tun[0] + capo, capo + tun[1] - 45
             under = float(np.mean(midis < low)) if len(midis) else 0
-            at_low = float(np.mean((midis >= low) & (midis < low + 2))) if len(midis) else 0
-            opened = strings = 0.0
-            if len(midis):
-                strings = float(np.mean(np.isin(midis, [t + capo for t in tun])))
-            sh = capo + (tun[1] - 45)
-            for (r, q, b), d in dur.items():
-                opened += d * (((r - sh) % 12, q) in shapes.OPEN)
-            opened /= tot
-            score = 1.1 * strum * opened + 1.6 * strings + 1.2 * min(at_low, 0.12) - 9 * under
-            score -= {"Standard": 0, "Half step down": 0.22, "Whole step down": 0.4, "Drop D": 0.2,
-                      "Drop D, half step down": 0.45, "Drop C": 0.9, "Two whole steps down": 1.0}[tn]
-            score -= 0 if capo == 0 else (0.38 + 0.03 * capo) * (1.5 - 0.5 * strum)
+            lowest = float(np.mean(midis == low)) if len(midis) else 0
+            opened = sum(d for (r, q), d in dur.items() if ((r - sh) % 12, q) in shapes.OPEN) / tot
+            # The chord name fits an open shape somewhere for any song. What counts is whether the strums ring at that
+            # shape's own pitches, not at a barre chord's. E and A shapes say less: a barre sounds exactly the same.
+            fit = [0.0, 0.0]
+            for k, n in count.items():
+                v, easy = shapes.OPEN.get(((k[0] - sh) % 12, k[1])), (k[0] - sh) % 12 in (4, 9)
+                if v and (x := same(k, v, sh)) > max(0.35, (0.99 if easy else 0.8) * barre[k]):
+                    fit[easy] += x * n / (played + 8)
+            score = w["open"] * fit[0] + w["movable"] * fit[1] + w["lowest"] * min(lowest, 0.04)
+            score -= w["under"] * under + w["too_low"] * min(1, under / 0.01) + DOWN[tn]
+            score -= w["capo"] + w["capo_fret"] * capo if capo else 0
             why = f"{opened * 100:.0f}% of the song fits open chord shapes"
             if under > 0.01:
                 why += f", {under * 100:.0f}% of notes are too low"
             res.append({"tuning": tn, "strings": tun, "capo": capo, "score": round(score, 3), "why": why, "low": round(under, 3)})
     if min(r["low"] for r in res) > 0.03:            # tuned lower than anything here: a capo would only make it worse
         res = [r for r in res if r["capo"] == 0]
-    return sorted(res, key=lambda r: -r["score"])
+    res.sort(key=lambda r: -r["score"])
+    a, b = res[:2]
+    if a["score"] - b["score"] < 0.2:                # this close, the first is right only about half the time
+        a["why"] += f". A close call with {b['tuning'].lower()}" + (f", capo {b['capo']}" if b["capo"] else "")
+    return res
 
 
 # ---- Second opinion: the chord model's answer, the bass line and the band's notes, weighed together ----

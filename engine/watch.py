@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from . import ingest, vision
+from .config import Plain, why
 from .pipeline import LIBRARY, Song, finish, jload, jsave, lock
 
 
@@ -24,7 +25,7 @@ def fetch(sid, vid):
     d.mkdir(exist_ok=True)
     info = json.loads(ingest.ytdlp("-j", "--skip-download", f"https://www.youtube.com/watch?v={vid}"))
     if (info.get("duration") or 0) > 1800:
-        raise ValueError("That video is longer than 30 minutes. Pick a shorter lesson or performance.")
+        raise Plain("That video is longer than 30 minutes. Pick a shorter lesson or performance.")
     for f in d.glob("*"):
         if f.name != "status.json":                  # the page is watching this one
             f.unlink()
@@ -46,7 +47,7 @@ def frame_at(path, t):
     ok, im = cap.read()
     cap.release()
     if not ok:
-        raise ValueError("There is no picture at that moment.")
+        raise Plain("There is no picture at that moment.")
     return im
 
 
@@ -137,7 +138,7 @@ def placed(rows, notes, tun, capo, block=20.0):
     return out
 
 
-class Unclear(ValueError):
+class Unclear(Plain):
     """The neck could not be found, but someone could still point at it."""
 
 
@@ -163,7 +164,7 @@ def run(sid, auto=True):
         dt, when, fit = match_times(d / "clip.wav", song.dir / "song.wav")
     ok = np.isfinite(when)
     if ok.mean() < 0.05:
-        raise ValueError("The sound in this video does not match the song closely enough to line them up.")
+        raise Plain("The sound in this video does not match the song closely enough to line them up.")
     S = jload(song.dir / "song.json")
     main = sorted((n for n in S["versions"].get("main", {"full": []})["full"] if n["conf"] > 0.5), key=lambda n: n["t"])
     out = measure(d / "clip.mp4", d / "clip.wav", marks, dt, when, main, S["tuning"]["strings"], S["capo"],
@@ -298,5 +299,5 @@ if __name__ == "__main__":
     except Unclear as e:
         jsave(LIBRARY / sys.argv[1] / "video" / "status.json", {"state": "mark", "note": str(e)})
     except Exception as e:
-        jsave(LIBRARY / sys.argv[1] / "video" / "status.json", {"state": "failed", "error": str(e) or e.__class__.__name__})
+        jsave(LIBRARY / sys.argv[1] / "video" / "status.json", {"state": "failed", "error": why(e, "Watching the video stopped early. Try again.")})
         raise

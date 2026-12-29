@@ -5,9 +5,10 @@ import threading
 import time
 
 from . import shapes
-from .config import DATA, LIBRARY, TUNINGS
+from .config import DATA, LIBRARY, MAX_FRET, TUNINGS, Plain
 
 LEARNED = DATA / "learned.json"
+TECH = ("bend", "slide", "hammer", "pull", "vibrato", "mute")
 
 
 def _load(p, d):
@@ -34,6 +35,14 @@ def remember(kind, detail):
     return rows[-1]["at"]
 
 
+def unplace(fx):
+    """Positions were chosen for another tuning or capo. The pitches are still right."""
+    for r in [*fx.get("notes", {}).values(), *fx.get("added", [])]:
+        for k in ("string", "fret"):
+            r.pop(k, None)
+    fx.pop("shapes", None)
+
+
 def forget(undo):
     """Take back what one undone fix taught the app."""
     if undo.get("at"):
@@ -48,10 +57,22 @@ def forget(undo):
         _save(LEARNED, d)
 
 
+def within(v, lo, hi, say):
+    """A number in range. "nan" fails too: one saved in a song would stop it from ever opening again."""
+    v = float(v)
+    if not lo <= v <= hi:
+        raise Plain(say)
+    return v
+
+
+def bar_at(k, song):
+    return int(within(k, 0, len(song["bars"]) - 1, "that bar is not in this song"))
+
+
 def place(b, song):
     s, f = int(b["string"]), int(b["fret"])
     if not (0 <= s <= 5 and 0 <= f <= 22 - song["capo"]):
-        raise ValueError(f"with this capo the frets go from 0 to {22 - song['capo']}")
+        raise Plain(f"with this capo the frets go from 0 to {22 - song['capo']}")
     return {"string": s, "fret": f, "midi": song["tuning"]["strings"][s] + song["capo"] + f}
 
 
@@ -71,13 +92,19 @@ def apply(fx, b, song):
                     fx.setdefault("notes", {})[n["heard"]] = {"delete": True}
             row["delete"] = True
         elif "tech" in b:
+            if b["tech"] and b["tech"] not in TECH:
+                raise Plain("I do not know that way of playing a note")
             row["tech"] = b["tech"] or None
         else:
             row.update(place(b, song))
         back["at"] = remember("note", {"song": song["id"], "was": [n["string"], n["fret"], n["midi"]], "conf": n["conf"],
                           "now": {k: row[k] for k in row}})
     elif kind == "add":
-        fx.setdefault("added", []).append({"part": b["part"], "t": round(float(b["t"]), 4), "d": float(b.get("d", 0.3)),
+        if b["part"] not in [p["id"] for p in song["parts"] if p["id"] != "all"]:
+            raise Plain("that guitar is not in this song")
+        t = within(b["t"], 0, song["bars"][-1]["end"], "that moment is not in this song")
+        fx.setdefault("added", []).append({"part": b["part"], "t": round(t, 4),
+                                           "d": within(b.get("d", 0.3), 0.01, 60, "a note cannot be that long"),
                                            **place(b, song)})
         back["at"] = remember("missed", {"song": song["id"]})
     elif kind == "moves":
@@ -95,7 +122,7 @@ def apply(fx, b, song):
     elif kind == "chord":
         p = shapes.parse(b["label"], strict=True)
         if not p:
-            raise ValueError("I do not know that chord. Names like Am7, F#m or Gsus4 work")
+            raise Plain("I do not know that chord. Names like Am7, F#m or Gsus4 work")
         old = next(c for c in song["chords"] if abs(c["start"] - float(b["start"])) < 0.02)
         same = [c for c in song["chords"] if c["label"] == old["label"]] if b.get("everywhere") else [old]
         for c in same:
@@ -104,8 +131,12 @@ def apply(fx, b, song):
         back["at"] = remember("chord", {"song": song["id"], "was": old["label"], "now": b["label"], "count": len(same)})
     elif kind == "shape":
         fr = [None if f is None else int(f) for f in b["frets"]]
-        if len(fr) != 6:
-            raise ValueError("a shape needs six strings")
+        if len(fr) != 6 or not any(f is not None for f in fr):
+            raise Plain("a shape needs six strings")
+        if not all(f is None or 0 <= f <= MAX_FRET - song["capo"] for f in fr):
+            raise Plain(f"with this capo the frets go from 0 to {MAX_FRET - song['capo']}")
+        if not shapes.parse(b["label"]):
+            raise Plain("I do not know that chord")
         fx.setdefault("shapes", {})[b["label"]] = fr
         d = _load(LEARNED, {"shapes": {}})
         k = f"{song['tuning']['name']}|{song['capo']}|{b['label']}"
@@ -115,19 +146,15 @@ def apply(fx, b, song):
         back["at"] = remember("shape", {"song": song["id"], "chord": b["label"]})
     elif kind == "setup":
         if b["tuning"] not in TUNINGS or not 0 <= int(b["capo"]) <= 11:
-            raise ValueError("unknown tuning")
+            raise Plain("I do not know that tuning")
         if (b["tuning"], int(b["capo"])) != (song["tuning"]["name"], song["capo"]):
-            # Positions were chosen for the old setup. The pitches are still right.
-            for r in [*fx.get("notes", {}).values(), *fx.get("added", [])]:
-                for k in ("string", "fret"):
-                    r.pop(k, None)
-            fx.pop("shapes", None)
+            unplace(fx)
         fx["setup"] = {"tuning": b["tuning"], "capo": int(b["capo"])}
         back["at"] = remember("setup", {"song": song["id"], "was": [song["tuning"]["name"], song["capo"]], "now": [b["tuning"], b["capo"]]})
     elif kind == "section":
-        fx.setdefault("sections", {})[f"{song['bars'][int(b['first'])]['start']:.2f}"] = str(b["label"])[:40]
+        fx.setdefault("sections", {})[f"{song['bars'][bar_at(b['first'], song)]['start']:.2f}"] = str(b["label"])[:40]
     elif kind == "bar_ok":
-        k = int(b["bar"])
+        k = bar_at(b["bar"], song)
         fx.setdefault("ok_bars", {})[f"{song['bars'][k]['start']:.2f}"] = sorted(
             n["midi"] for n in song["versions"].get("main", {"full": []})["full"] if n["bar"] == k)
     elif kind == "video":
@@ -135,7 +162,7 @@ def apply(fx, b, song):
     elif kind == "sub":
         fx["sub"] = 3 if int(b["sub"]) == 3 else 4
     else:
-        raise ValueError("unknown kind of fix")
+        raise Plain("I do not know that kind of fix")
     return back
 
 

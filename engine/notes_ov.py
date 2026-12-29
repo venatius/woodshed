@@ -7,12 +7,13 @@ together in one multiplication instead of one after the other.
 from __future__ import annotations
 from functools import lru_cache
 import gc
+import time
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .config import MODELS
+from .config import MODELS, breathe
 
 SR, FPS = 16000, 100
 EDGE = 125                       # frames thrown away at each end of a stretch. The original's 250 scored no better
@@ -98,7 +99,10 @@ class Net:
         mel = self.mel(x).numpy()
         if k < self.B:
             mel = np.concatenate([mel, np.repeat(mel[-1:], self.B - k, 0)])
-        return torch.from_numpy(self.net(mel)[0][:, :k].copy())
+        t = time.time()
+        got = torch.from_numpy(self.net(mel)[0][:, :k].copy())
+        breathe(time.time() - t)
+        return got
 
     def rest(self, h):
         m, p = self.m, self.parts

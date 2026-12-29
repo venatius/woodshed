@@ -379,6 +379,49 @@ def test_video_is_trusted_only_when_the_place_fits():
     assert watch.reach([note(0, 64)] * 5, STD, 0, [(0., 9., 10.)])[1] == 0         # an open string proves nothing
 
 
+def strummed(prog, frets_of, up=0, times=8):
+    """A strummed song. frets_of gives each chord's frets, up moves it all as a capo or a lower tuning would."""
+    ch = [{"start": 2. * i, "end": 2. * i + 2, "label": l} for i, l in enumerate(prog * times)]
+    ns = [note(c["start"] + k + .005 * s, STD[s] + up + f) for c in ch for k in (0, .5, 1, 1.5)
+          for s, f in enumerate(frets_of[c["label"]]) if f is not None]
+    return ch, ns
+
+
+def test_barre_chords_do_not_prove_a_capo_or_a_lower_tuning():
+    for root in (10, 11, 0, 1):                      # the A shape slid up to three frets, as a barre chord
+        prog = [shapes.name((root + k) % 12, "maj") for k in (0, 2, 5)]
+        frets = {n: tuple(None if o is None else o + (shapes.PC[n] - 9) % 12 for o in shapes.MOVABLE[1]["maj"]) for n in prog}
+        best = harmony.setups(*strummed(prog, frets))[0]
+        assert (best["tuning"], best["capo"]) == ("Standard", 0), prog
+
+
+def test_a_riff_on_one_low_note_is_not_a_capo():
+    for root in (41, 42, 43, 45):
+        up = [0, 0, 0, 3, 0, 0, 5, 3] * 20
+        ch = [{"start": i * .25, "end": i * .25 + .25, "label": shapes.name((root + r) % 12, "5")} for i, r in enumerate(up)]
+        ns = [note(i * .25, root + r + k) for i, r in enumerate(up) for k in (0, 7, 12)]
+        best = harmony.setups(ch, ns)[0]
+        assert (best["tuning"], best["capo"]) == ("Standard", 0), root
+
+
+def test_open_chords_moved_by_a_capo_or_a_lower_tuning_are_found():
+    play = {(7, "maj"): "G", (0, "maj"): "C", (2, "maj"): "D", (4, "min"): "Em"}
+    for up, want in ((0, ("Standard", 0)), (2, ("Standard", 2)), (3, ("Standard", 3)), (5, ("Standard", 5)),
+                     (-1, ("Half step down", 0)), (-2, ("Whole step down", 0))):
+        frets = {shapes.name((r + up) % 12, q): shapes.OPEN[r, q] for r, q in play}
+        best = harmony.setups(*strummed(list(frets), frets, up))[0]
+        assert (best["tuning"], best["capo"]) == want
+
+
+def test_no_evidence_means_standard_and_a_close_guess_says_so():
+    assert (r := harmony.setups([], [])[0])["tuning"] == "Standard" and r["capo"] == 0 and "close call" not in r["why"]
+    line = [note(i * .25, 60 + (i * 5) % 12) for i in range(80)]                # a solo high on the neck
+    best = harmony.setups([{"start": 0., "end": 20., "label": "Eb:maj"}], line)[0]
+    assert (best["tuning"], best["capo"]) == ("Standard", 0)
+    r = harmony.setups(*strummed(["Bb"], {"Bb": (None, 1, 3, 3, 3, 1)}))         # a barre at 1 or an open A with a capo?
+    assert (r[0]["tuning"], r[0]["capo"]) == ("Standard", 0) and "close call" in r[0]["why"] and "close call" not in r[1]["why"]
+
+
 def test_very_low_songs_get_a_low_tuning_not_a_capo():
     ns = [note(i * .25, m) for i, m in enumerate([36, 43, 48, 36] * 23)]
     best = harmony.setups([{"start": 0., "end": 23., "label": "C:5"}], ns)

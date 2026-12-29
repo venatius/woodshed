@@ -1,4 +1,4 @@
-import {app, api, h, toast, theme, popover, closePop, store, swap, still, motion} from './app.js'
+import {app, api, h, DEMO, toast, theme, popover, closePop, store, swap, still, motion} from './app.js'
 import {Player} from './player.js'
 import {systems, chordBox, handBar, STYLE, timeline, barIndex, UNSURE} from './draw.js'
 import {icon} from './icons.js'
@@ -48,7 +48,7 @@ export async function openSong(id, here = () => true) {
     top.replaceChildren(h('div', {class: 'who'}, h('a', {class: 'ico', href: '#/', 'aria-label': 'Back to your songs'}, icon('back')), old || pic, h('div', {class: 'name'}, h('b', {}, song.title), h('span', {}, song.artist || ''))),
       h('div', {class: 'views', style: 'display:flex;gap:8px'}, ...segs),
       h('div', {class: 'acts'}, h('button', {class: 'setup num', title: 'Tuning and capo', onclick: e => setup(e.currentTarget)}, icon('tune'), h('span', {}, t.name + (song.capo ? `, capo ${song.capo}` : '')), h('span', {class: 'opt', style: 'color:var(--ink3)'}, `${song.key.name}, ${Math.round(song.bpm)} bpm`)),
-        h('button', {class: 'ico', 'aria-label': 'Watch the hands in a video', title: 'Watch the hands in a video', onclick: e => video(e.currentTarget)}, icon('video')),
+        DEMO ? null : h('button', {class: 'ico', 'aria-label': 'Watch the hands in a video', title: 'Watch the hands in a video', onclick: e => video(e.currentTarget)}, icon('video')),
         h('button', {class: 'ico more', 'aria-label': 'More', title: 'More', onclick: e => more(e.currentTarget)}, icon('more'))))
     segs.forEach(x => x.sync())
     if (at >= 0) top.querySelectorAll('button')[at]?.focus({preventScroll: true})
@@ -74,10 +74,10 @@ export async function openSong(id, here = () => true) {
       h('label', {}, `Guitar finish: ${finishOf(id)[0]}`), h('div', {class: 'opts'}, ...FINISHES.map(([n, c], k) => h('button', {class: 'fin', title: n, 'aria-label': n, 'aria-pressed': String(finishOf(id)[0] === n), style: `background:${c}`, onclick: () => { setFinish(id, k); nk?.look(); frame(true, true); more(anchor) }}))),
       h('hr'), h('div', {class: 'menu'},
         h('button', {onclick: () => setup(anchor)}, 'Tuning and capo'),
-        h('button', {onclick: () => video(anchor)}, 'Watch the hands in a video'),
-        h('button', {onclick: () => compare(anchor)}, 'Compare with a tab'),
-        h('button', {title: 'Uses the newest version of Woodshed. Your fixes are kept.', onclick: () => { closePop(); api(`/songs/${id}/redo`, 'POST').then(() => { toast('Listening again in the background. Keep playing.'); watch() }, x => toast(x.message)) }}, 'Listen again'),
-        h('button', {onclick: () => rename(anchor)}, 'Fix name or lyrics'),
+        DEMO ? null : h('button', {onclick: () => video(anchor)}, 'Watch the hands in a video'),
+        DEMO ? null : h('button', {onclick: () => compare(anchor)}, 'Compare with a tab'),
+        DEMO ? null : h('button', {title: 'Uses the newest version of Woodshed. Your fixes are kept.', onclick: () => { closePop(); api(`/songs/${id}/redo`, 'POST').then(() => { toast('Listening again in the background. Keep playing.'); watch() }, x => toast(x.message)) }}, 'Listen again'),
+        DEMO ? null : h('button', {onclick: () => rename(anchor)}, 'Fix name or lyrics'),
         song.youtube ? h('a', {target: '_blank', rel: 'noopener', href: `https://www.youtube.com/watch?v=${song.youtube}&t=${Math.floor(p.time)}s`}, 'Open on YouTube from here') : null,
         h('button', {onclick: () => fix({kind: 'undo'})}, 'Undo last fix', h('kbd', {}, 'Ctrl Z')),
         h('button', {onclick: () => { theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); nk?.look(); frame(true, true) }}, 'Light or dark'),
@@ -236,7 +236,7 @@ export async function openSong(id, here = () => true) {
   function toggle() {
     if (p.failed) return toast('The sound for this song could not be opened.')
     if (!p.ready) { want = !want; pp.classList.toggle('want', want); return }
-    if (p.playing || p.starting) { p.pause(); glyph(false); frame(true) } else { p.play(ui.count ? {n: song.meter, gap: beatGap()} : null); glyph(true) }
+    if (p.playing || p.starting) { p.pause(); glyph(false); frame(true) } else { p.play(ui.count ? {n: song.meter, gap: beatGap()} : null); glyph(true); wake() }
   }
   pp.onclick = toggle
   p.onend = () => { glyph(false); frame(true) }
@@ -256,10 +256,16 @@ export async function openSong(id, here = () => true) {
 
   // ---------- follow the music ----------
   // Only touch what changed: most frames move the cursor and nothing else.
-  const lit = (e, on) => { if (e._on !== on) { e._on = on; e.classList.toggle('on', on) } }
+  const lit = (e, on, cls = 'on') => { if (e._on !== on) { e._on = on; e.classList.toggle(cls, on) } }
+  // The sound card's clock moves in steps of about 20 ms, which looks like stutter. Follow screen time and lean towards it.
+  let near = 0, tick = 0
+  const smooth = now => {
+    const raw = p.time, next = near + (now - tick) / 1000 * p.rate, off = raw - next
+    tick = now
+    return near = p.playing && p.ctx.currentTime > p.startAt + p.lag && Math.abs(off) < .12 ? next + off * .08 : raw
+  }
   let shownSec = -1
-  function frame(force, still) {
-    const t = p.time
+  function frame(force, still, t = p.time) {
     const sec = Math.floor(t)
     if (sec !== shownSec || force) { shownSec = sec; clock.innerHTML = `<b>${mmss(t)}</b> / ${mmss(song.duration || p.duration)}`; tl.svg.setAttribute('aria-valuenow', sec) }
     tl.ph.style.transform = `translateX(${tl.X(t)}px)`
@@ -267,8 +273,8 @@ export async function openSong(id, here = () => true) {
       let k = sys.findLastIndex(s => s.start <= t + .001); if (k < 0) k = 0
       if (k !== curSys) {
         if (sys[curSys]) { const o = sys[curSys]; [o.cur, ...o.nodes.map(n => n.g), ...o.bars, ...o.names.map(x => x.e), ...o.strokes.map(x => x.e), ...o.words.map(w => w.e)].forEach(x => lit(x, false)) }
+        const box = sys[k].svg.getBoundingClientRect(), sb = score.getBoundingClientRect()       // measured before anything changes, so it costs nothing
         curSys = k; sys.forEach((s, i) => s.svg.classList.toggle('past', i < k && p.playing))
-        const box = sys[k].svg.getBoundingClientRect(), sb = score.getBoundingClientRect()
         if (!still) score.scrollTo({top: score.scrollTop + box.top - sb.top - (k ? Math.min(96, score.clientHeight * .16) : 8), behavior: force || !p.playing ? 'auto' : 'smooth'})
       }
       const s = sys[k], x = s.x(t); s.cur.style.transform = `translateX(${x}px)`; lit(s.cur, true)
@@ -282,7 +288,7 @@ export async function openSong(id, here = () => true) {
       let act = null
       for (const s of sheet) {
         if (s.c) lit(s.e, t >= s.c.start && t < s.c.end)
-        else { const on = t >= s.l.start - .1 && t < s.l.end; lit(s.row, on); if (on) act = s; s.ws.forEach(w => w.e.classList.toggle('sung', on && t >= w.w.t && t < w.end)) }
+        else { const on = t >= s.l.start - .1 && t < s.l.end; lit(s.row, on); if (on) act = s; s.ws.forEach(w => lit(w.e, on && t >= w.w.t && t < w.end, 'sung')) }
       }
       if (act && act !== line) { line = act; act.row.scrollIntoView({block: 'center', behavior: force ? 'auto' : 'smooth'}) }
     }
@@ -308,6 +314,7 @@ export async function openSong(id, here = () => true) {
     }
     for (const x of hand.parts) { const on = p.playing && t >= x.t - .02 && t < x.t + .16; lit(x.g, on); lit(x.text, on) }
     if (wait && nx) wait.style.transform = `scaleX(${Math.max(0, Math.min(1, 1 - (nx.start - t) / Math.max(.5, nx.start - (c?.start ?? t - 1))))})`
+    wake()
   }
   let wait = null, neckMoving = false
   const nowBox = h('div', {class: 'chords'}), pat = h('div', {class: 'pat'})
@@ -318,7 +325,9 @@ export async function openSong(id, here = () => true) {
     nowBox.replaceChildren(h('div', {class: 'now'}, h('div', {}, h('small', {}, 'Chord'), h('span', {class: 'cn' + (name.length > 4 ? ' long' : '')}, name), h('div', {class: 'as'}, c?.name && song.capo && !ui.concert ? `Sounds as ${c.name}` : '')), chordBox(c?.shape)),
       h('div', {class: 'next', style: 'margin-top:16px'}, ...(n ? [h('div', {}, h('small', {}, 'Next'), h('b', {}, nm(n)), h('div', {class: 'when'}, wait)), n.shape ? chordBox(n.shape, true) : null].filter(Boolean) : [h('small', {}, 'Last chord of the song')])))
   }
-  const spin = () => { if (dead) return; if (p.playing || neckMoving) frame(); raf = requestAnimationFrame(spin) }
+  // Runs while something moves, then rests. Anything that changes the picture calls frame, which wakes it.
+  const spin = now => { raf = 0; if (!dead) { if (p.playing || neckMoving) frame(false, false, smooth(now)); else wake() } }
+  const wake = () => { if (!raf && !dead && (p.playing || p.starting || neckMoving)) raf = requestAnimationFrame(spin) }
 
   // ---------- input ----------
   score.addEventListener('click', e => {
@@ -399,7 +408,8 @@ export async function openSong(id, here = () => true) {
   await swap(root)
   if (!here()) { dead = true; p.close(); return }
   const was = store.get('last', {}); if (was.id === id && was.t > 0 && was.t < p.duration - 5) p.pos = was.t
-  drawTop(); draw(); spin(); score.classList.add('in')
+  drawTop(); draw(); score.classList.add('in')
+  if (song.notice) toast(song.notice)
   if (sessionStorage.getItem('ws.new') === id) { sessionStorage.removeItem('ws.new'); const n = song.lost_fixes?.length ?? song.lost_fixes; if (n) toast(`${n} of your fixes no longer matched a note and were left out.`) }
   addEventListener('keydown', onkey); addEventListener('resize', onsize)
   window.__ws = {p, get song() { return song }, get sys() { return sys }}

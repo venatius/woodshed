@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import yaml
 
-from .config import MODELS
+from .config import MODELS, breathe
 
 CKPT = MODELS / "separation" / "BS-Roformer-SW.ckpt"
 ORDER = ("bass", "drums", "other", "vocals", "guitar", "piano")
@@ -113,9 +113,11 @@ def separate(wav, device="GPU", chunk=CHUNK, overlap=0.25, progress=None):
     out, norm = np.zeros((6, 2, pad.shape[1]), np.float32), np.zeros(pad.shape[1], np.float32)
     t = time.time()
     for i, s in enumerate(starts):
+        t1 = time.time()
         out[:, :, s:s + chunk] += run(pad[:, s:s + chunk]) * w
         norm[s:s + chunk] += w
         if progress:
             progress(i + 1, len(starts), time.time() - t)
+        breathe(time.time() - t1)
     out = out[:, :, fade:fade + n] / np.maximum(norm[fade:fade + n], 1e-3)
     return dict(zip(ORDER, out))

@@ -146,13 +146,13 @@ def test_a_fix_saved_while_the_full_version_lands_is_kept(lib, monkeypatch):
     pl, d = lib
     fakes(pl, monkeypatch, [])
     monkeypatch.setattr(pl, "do_separate", lambda s: {})
-    pl.jsave(d / "fixes.json", {"setup": {"auto": True}})
+    pl.jsave(d / "fixes.json", {"setup": {"tuning": "Standard", "capo": 0, "auto": True}})
     real, hit = pl.lock, []
 
     def lock(sid):                                  # someone saves a fix just before the lock is taken
         if not (d / "draft.json").exists() and (d / "cache" / "notes.json").exists() and not hit:
             hit.append(1)
-            pl.jsave(d / "fixes.json", {"setup": {"auto": True}, "notes": {"main:1.00:60": {"delete": True}}})
+            pl.jsave(d / "fixes.json", {"setup": {"tuning": "Standard", "capo": 0, "auto": True}, "notes": {"main:1.00:60": {"delete": True}}})
         return real(sid)
     monkeypatch.setattr(pl, "lock", lock)
     pl.analyse(d.name)

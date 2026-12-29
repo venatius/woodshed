@@ -17,6 +17,7 @@ from bench_full import SET
 from bench_fretting import load
 from bench_speed import matches
 from engine import pipeline as P
+P.LIBRARY = config.LIBRARY          # also when the pipeline was loaded first, or test recordings land among the real songs
 
 PAIRS = ["04_Rock1-130-A", "05_BN2-131-B", "04_SS2-88-F", "05_Funk1-97-C"]
 
@@ -50,11 +51,12 @@ def listen(sid, stems):
 if __name__ == "__main__":
     P.draft_split = no_draft
     two = "two" in sys.argv
-    tot = np.zeros((2, 4))
+    tot, right = np.zeros((2, 4)), 0
     for s in PAIRS if two else SET:
         S = listen(s, [s + "_comp", s + "_solo"] if two else [s])
         # First as it comes. Then with the tuning picked in the Tuning panel, since these were all played in standard.
         for k, S in enumerate([P.build(S["id"], {}), P.build(S["id"], {"setup": {"tuning": "Standard", "capo": 0}})]):
+            right += k == 0 and (S["tuning"]["name"], S["capo"]) == ("Standard", 0)
             place(S)
             est = S["versions"].get("main", {"full": []})["full"]
             if two:
@@ -70,6 +72,7 @@ if __name__ == "__main__":
                 say = "notes %.3f  string+fret %.3f" % (2 * row[0] / row[2], 2 * row[1] / row[2])
             tot[k] += row
             print(s, ["as it comes", "tuning set "][k], S["tuning"]["name"], S["capo"], say, flush=True)
+    print("Tuning and capo guessed right:", right, "of", len(PAIRS if two else SET))
     for k, name in enumerate(("as it comes", "tuning set ")):
         r = tot[k]
         print("TOTAL", name, "lead heard %.2f, kept %.2f; second guitar heard %.2f, kept %.2f" % tuple(r / len(PAIRS)) if two

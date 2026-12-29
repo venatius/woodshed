@@ -13,3 +13,6 @@ dist/
 *.bak
 test_data*
 .env*
+
+# The built online demo is published from the gh-pages branch
+/demo/

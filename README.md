@@ -6,6 +6,8 @@
 
 For guitarists who love a song but don't know the notes. Give it a recording and it writes one playable electric guitar part, with tab, chords, strumming, picking and lyrics in time with the music. It runs on an ordinary laptop, with no cloud AI service.
 
+**[Try the demo in your browser](https://venatius.github.io/woodshed/)**: four recordings in the real player, nothing to install.
+
 ![The tab lights up in time with the song, the fretboard and chord show where each hand goes, then the whole app plays along](docs/images/demo.webp)
 
 ## What it does
@@ -29,9 +31,9 @@ Tested on [GuitarSet](https://guitarset.weebly.com/), recordings where every not
 |---|---|
 | Right note, within 50 ms | 0.90 |
 | Right note on the right string and fret, with the tuning set by you | 0.82 |
-| Right note on the right string and fret, with the tuning guessed | 0.66 |
+| Right note on the right string and fret, with the tuning guessed | 0.68 |
 
-The last two differ because a wrong guess of the tuning or capo (6 of the 10 recordings) moves every note to other frets, even though the notes are right. Setting the tuning and capo in the Tuning panel fixes that.
+The last two differ because a wrong guess of the tuning or capo (2 of the 10 recordings) moves every note to other frets, even though the notes are right. Setting the tuning and capo in the Tuning panel fixes that.
 
 | Two guitars at once, four recordings | Share of its notes in the tab |
 |---|---|
@@ -89,7 +91,7 @@ Code is here. Python, models, songs and test recordings are in `%USERPROFILE%\.w
 
 - Several distorted guitars at once: it hears the mix, so parts can blend together.
 - Fast solos: the notes are usually right, the place on the neck is right about 7 times in 10.
-- Tuning and capo cannot be proven from sound. It suggests the most comfortable setup; change it by clicking Tuning.
+- Tuning and capo cannot be proven from sound. Without ringing open strings, a capo usually cannot be heard, so Woodshed assumes standard tuning. It suggests the most comfortable setup; change it by clicking Tuning.
 - Strumming hands in videos: they blur and leave the picture, so often only the fretting hand is used. It cannot tell which finger of the picking hand plays.
 - Thin strum arrows are worked out from the rhythm, not heard.
 - Songs tuned lower than two whole steps down: the lowest notes are left out, and the Tuning panel says how many.
@@ -107,7 +109,7 @@ Code is here. Python, models, songs and test recordings are in `%USERPROFILE%\.w
 
 ## Licences worth knowing
 
-This is a personal project. No songs, lyrics or model weights are in this repository, and there is no licence yet for reusing its own code.
+This is a personal project. Apart from the four GuitarSet recordings in the demo, no songs, lyrics or model weights are in this repository, and there is no licence yet for reusing its own code.
 
 - **Included here:** the Instrument Sans font (OFL), Lucide icons (ISC) and Signalsmith Stretch (MIT). Their licences are in `licenses/`.
 - **Neck finder weights, not included:** they come from [Guitar-Analyzer](https://github.com/MaksymMaryniuk/Guitar-Analyzer), which says MIT. They were trained with Ultralytics YOLO, and Ultralytics says models made with it fall under AGPL-3.0 unless you buy a licence. Treat them as AGPL-3.0.

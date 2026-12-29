@@ -7,11 +7,12 @@ from functools import lru_cache
 import gc
 import os
 import sys
+import time
 
 import numpy as np
 import torch
 
-from .config import MODELS
+from .config import MODELS, breathe
 
 ORDER = ("drums", "bass", "other", "vocals", "guitar", "piano")
 N, HOP, L = 4096, 1024, 343980             # the 7.8 second stretch this network was trained on
@@ -80,6 +81,7 @@ def separate(wav, overlap=0.1, progress=None):
     out, norm = np.zeros((6, 2, pad.shape[1]), np.float32), np.zeros(pad.shape[1], np.float32)
     starts = range(0, n + fade, step)
     for i, s in enumerate(starts):
+        t = time.time()
         x = torch.from_numpy(pad[:, s:s + L].copy())
         z = torch.nn.functional.pad(x[None], (PAD, PAD + FRAMES * HOP - L), mode="reflect")[0]
         z = torch.stft(z, window=win, return_complex=True, pad_mode="reflect", **k)[:, :-1, 2:2 + FRAMES]
@@ -96,6 +98,7 @@ def separate(wav, overlap=0.1, progress=None):
         norm[s:s + L] += w
         if progress:
             progress(i + 1, len(starts))
+        breathe(time.time() - t)
     out = out[:, :, fade:fade + n] / np.maximum(norm[fade:fade + n], 1e-3)
     return dict(zip(ORDER, out))
 
