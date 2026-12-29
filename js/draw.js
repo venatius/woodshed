@@ -6,7 +6,7 @@ export function el(tag, attrs = {}, ...kids) {
   for (const c of kids) if (c != null) e.append(c)
   return e
 }
-export const UNSURE = 0.5
+export const UNSURE = 0.5, FAIR = 0.6         // below the first a note is right about half the time, below the second about two times in three
 const pen = document.createElement('canvas').getContext('2d')
 const wide = (t, px) => { pen.font = `400 ${px}px Instrument, sans-serif`; return pen.measureText(t).width }
 
@@ -41,6 +41,14 @@ export function systems(song, notes, opt) {
   return out
 }
 
+/** A few bars on lines of their own, for the home page. */
+export function excerpt(song, notes, first, last, W, per) {
+  const byBar = song.bars.map(() => []), out = []
+  for (const n of notes) byBar[n.bar]?.push(n)
+  for (let k = first; k <= last; k += per) { const s = system(song, byBar, [], k, Math.min(last, k + per - 1), W, per, null, {showConf: true}); s.fill(); out.push(s) }
+  return out
+}
+
 function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
   const words = []
   for (const l of song.lyrics) for (const w of l.words) if (w.t >= song.bars[first].start - 0.02 && w.t < song.bars[last].end - 0.02) words.push(w)
@@ -54,11 +62,15 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
   const xb = (b, f) => x0(b) + PAD + f * (bw - PAD - 4)
   const x = t => { const b = Math.max(first, Math.min(last, barIndex(song.bars, t))); return xb(b, barFrac(song.bars[b], t)) }
   const right = x0(last + 1)
+  const cur = el('line', {class: 'cur', y1: top - 6, y2: bot + 6, x1: 0, x2: 0}), bars = [], strokesOn = [], names = [], nodes = [], ws = []
+  let done = false
+  // A long song has thousands of notes, so each line is drawn when it is about to be seen.
+  const fill = () => { if (!done) { done = true; paint() } }
+  function paint() {
   if (sect) {
     const g = el('text', {x: LEFT, y: 22, class: 'sect', 'data-sect': sect.first}, sect.label)
     svg.append(g, el('text', {x: LEFT + 12 + sect.label.length * 9.5, y: 22, class: 'sub'}, ''))
   }
-  const bars = [], strokesOn = [], names = []
   for (let k = first; k <= last; k++) {
     if (opt.loop && song.bars[k].start >= opt.loop[0] - 0.02 && song.bars[k].end <= opt.loop[1] + 0.02)
       svg.append(el('rect', {class: 'loop', x: x0(k), y: top - 28, width: bw, height: bot - top + 40}))
@@ -85,7 +97,6 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
     if (a > c.start + 0.05 && first !== 0 && !sect) continue
     names.push({c, e: svg.appendChild(el('text', {class: 'chord', x: Math.max(x(a + 0.001) - 6, LEFT + 18), y: top - 14, 'data-chord': c.start.toFixed(2)}, opt.concert ? c.name : c.played))})
   }
-  const nodes = []
   for (let k = first; k <= last; k++) {
     const slots = song.bars[k].beats.length * song.sub, dx = (bw - PAD - 4) / slots, tight = dx < 25, fs = tight ? Math.max(11, dx * .82) : 18, seen = new Map()
     const list = [...byBar[k]].sort((a, b) => a.t - b.t)
@@ -97,11 +108,11 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
     const vis = list.filter(n => !n.drop && seen.get(n.slot + ':' + n.string) === n)
     vis.forEach(n => { n.x = xb(k, n.slot / slots) })
     for (const n of vis) {
-      const y = yS(n.string), unsure = n.conf < UNSURE && !n.fixed
+      const y = yS(n.string), unsure = n.conf < UNSURE && !n.fixed, fair = !unsure && n.conf < FAIR && !n.fixed
       const label = n.tech === 'mute' && n.conf < 0.4 ? 'x' : unsure && !tight ? `(${n.fret})` : String(n.fret)
       const snug = !tight && label.length * 10.5 + 5 > dx && vis.some(m => m !== n && m.string === n.string && Math.abs(m.x - n.x) < dx * 1.5)      // (16) beside another note
       const size = snug ? Math.max(11, (dx - 3) / label.length / .56) : fs, w = tight || snug ? Math.min(dx - 1, label.length * size * .56 + 3) : label.length * 10.5 + 5
-      const g = el('g', {class: 'n' + (unsure ? ' unsure' : n.role === 'chord' ? ' chd' : '') + (n.fixed ? ' fixed' : ''), 'data-id': n.id},
+      const g = el('g', {class: 'n' + (unsure ? ' unsure' : fair ? ' fair' : n.role === 'chord' ? ' chd' : '') + (n.fixed ? ' fixed' : ''), 'data-id': n.id},
         el('rect', {x: n.x - w / 2, y: y - 10, width: w, height: 20, rx: 4}), el('text', {x: n.x, y: y + size * .34, style: tight || snug ? `font-size:${Math.min(18, size)}px` : null}, label))
       if (n.tech === 'bend') g.append(el('path', {class: 'mark', d: `M${n.x + w / 2} ${y - 2}q9 -1 10 -15m-3.5 4l3.5 -5l3.5 5`}), el('text', {class: 'tech', x: n.x + w / 2 + 11, y: y - 20, style: 'font-size:12px;font-weight:400'}, {1: '½', 2: 'full'}[n.bend] || '1½'))
       if (n.tech === 'vibrato') g.append(el('path', {class: 'mark', d: `M${n.x + w / 2 + 2} ${y - 7}q3 -5 6 0t6 0t6 0`}))
@@ -126,7 +137,6 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
       }
     }
   }
-  const ws = []
   let lx = -99
   // Shrink the lyrics on narrow lines instead of letting words run off the end.
   const lf = Math.max(12, Math.min(18, (right - LEFT) / (words.reduce((q, w) => q + wide(w.w, 100) / 100 + .36, 0) + 1)))
@@ -139,9 +149,9 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
     const e = el('text', {class: 'lyr', x: xx, y: yLyr, style: `font-size:${lf}px`}, w.w)
     svg.append(e); ws.push({w, e, end: words[q + 1]?.t ?? w.t + 1.2})
   })
-  const cur = el('line', {class: 'cur', y1: top - 6, y2: bot + 6, x1: 0, x2: 0})
   svg.append(cur)
-  return {svg, first, last, x, cur, bars, names, strokes: strokesOn, nodes, words: ws, yS, top, start: song.bars[first].start, end: song.bars[last].end, H}
+  }
+  return {fill, svg, first, last, x, cur, bars, names, strokes: strokesOn, nodes, words: ws, yS, top, start: song.bars[first].start, end: song.bars[last].end, H}
 }
 
 export function arrow(x, y, h, dir, guess, one) {

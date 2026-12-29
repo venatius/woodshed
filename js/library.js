@@ -1,10 +1,12 @@
 import {app, api, h, toast, theme, popover, closePop, store, swap, DEMO} from './app.js'
 import {icon} from './icons.js'
-import {stage} from './strings.js'
+import {stage, REST} from './strings.js'
+import {excerpt} from './draw.js'
+import {clip} from './sound.js'
 import {finishOf, wear} from './finish.js'
 
 const mins = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : ''
-const sure = r => !r.bars ? '' : r.unsure > r.bars / 2 ? 'Rough draft, check by ear' : r.unsure ? `${r.unsure} of ${r.bars} bars to check by ear` : 'Every bar heard clearly'
+const sure = r => !r.bars ? '' : r.unsure > r.bars / 2 ? 'Rough draft, check by ear' : r.unsure ? `${r.unsure} of ${r.bars} bars to check by ear` : r.check ? `${r.check} ${r.check === 1 ? 'note' : 'notes'} to check by ear` : 'Every note heard clearly'
 const WORK = ['working', 'queued', 'fetching']
 // A song with no picture gets six strings in its guitar finish.
 const strung = id => { const [, d] = finishOf(id), i = document.createElement('i'); i.className = 'strung'; i.style.setProperty('--c', d); i.append(...Array.from({length: 6}, () => document.createElement('b'))); return i }
@@ -87,14 +89,14 @@ export async function library() {
       if (sig !== shown) {
         shown = sig; paint(s)
         if (!first) list.querySelectorAll('.in').forEach(e => e.classList.remove('in'))
-        if (first) { const l = store.get('last', {}), x = s.find(q => q.ready && q.id === l.id) || s.find(q => q.ready); demo(x); if (x) resume(x, x.id === l.id ? l : {}) }
+        if (first) { const l = store.get('last', {}), x = s.find(q => q.ready && q.id === l.id) || s.find(q => q.ready); demo(x); if (x && (!DEMO || x.id === l.id)) resume(x, x.id === l.id ? l : {}) }
         first = false
       }
       timer = setTimeout(refresh, s.some(x => WORK.includes(x.status?.state)) ? 1500 : 8000)
     } catch (x) { offline = true; fail(x.message); timer = setTimeout(refresh, 4000) }
   }
   // Only the rows that changed are replaced, and the one in use keeps its place, so nothing slips from under a click or a Tab.
-  const rows = new Map(), title = h('h2', {}, DEMO ? 'Demo recordings' : 'Your songs'), none = h('p', {class: 'hint'}, 'Your songs appear here once they have been listened to.')
+  const rows = new Map(), title = h('h2', {}, DEMO ? 'Open a recording' : 'Your songs'), tell = DEMO && h('p', {class: 'hint', style: 'margin:0 0 12px'}, 'These four open in the real player. Your own songs need the full version, which runs on your computer.'), none = h('p', {class: 'hint'}, 'Your songs appear here once they have been listened to.')
   function paint(s) {
     const next = s.map((x, i) => {
       const sig = JSON.stringify(x), core = JSON.stringify({...x, status: 0, draft: 0}), old = rows.get(x.id)
@@ -109,7 +111,7 @@ export async function library() {
       rows.set(x.id, {sig, core, e}); return e
     })
     for (const k of [...rows.keys()]) if (!s.some(x => x.id === k)) rows.delete(k)
-    const want = [title, ...(next.length ? next : [none])]
+    const want = [title, ...(tell ? [tell] : []), ...(next.length ? next : [none])]
     if (want.length !== list.children.length || want.some((e, i) => list.children[i] !== e)) list.replaceChildren(...want)
   }
   const again = h('div', {class: 'again'})
@@ -120,24 +122,64 @@ export async function library() {
     again.replaceChildren(h('a', {class: 'card in', style: '--k:2', href: '#/song/' + s.id, onclick: () => { document.querySelectorAll('.art').forEach(a => a.style.viewTransitionName = ''); pic.style.viewTransitionName = 'art' }}, pic,
       h('span', {class: 'line'}, h('span', {}, h('b', {}, s.title), h('small', {class: 'num'}, l.bar > 1 ? `Continue at ${l.section ? l.section.toLowerCase() + ', ' : ''}bar ${l.bar}` : 'Start from the top')), icon('arrow'))))
   }
+  // A few real bars, playable before anything is opened: the tab, the sound and the neck run on one clock.
+  let ac, src = null, began = 0, redraw = null
+  function sample(song, riff) {
+    const box = h('div', {class: 'bars', 'aria-hidden': 'true'}), chord = h('b', {class: 'num'}), glyph = on => on ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l14 8-14 8z"/></svg>'
+    const face = h('span', {class: 'g'}), word = h('span', {}, 'Play this'), b = h('button', {class: 'btn main hear', onclick: () => src ? stop() : start()}, face, word)
+    const show = on => { face.innerHTML = glyph(on); word.textContent = on ? 'Pause' : 'Play this' }
+    show(false)
+    const len = riff.end - riff.start, first = riff.bar - 1, N = song.versions.main.full
+    let at = [], was = 0
+    const draw = () => { const w = box.clientWidth; if (!w || w === was) return; was = w; at = excerpt(song, N, first, first + 3, w, w < 640 ? 2 : 4); box.replaceChildren(...at.map(s => s.svg)) }
+    const set = (e, on) => { if (e._on !== on) { e._on = on; e.classList.toggle('on', on) } }
+    const each = t => {
+      for (const s of at) {
+        const here = t >= s.start && t < s.end; set(s.cur, here); if (here) s.cur.style.transform = `translateX(${s.x(t)}px)`
+        for (const {n, g} of s.nodes) set(g, t >= n.t - .01 && t < n.t + Math.max(.12, Math.min(n.d, .6)))
+        for (const {c, e} of s.names) set(e, t >= c.start - .02 && t < c.end - .02)
+      }
+      const c = song.chords.find(c => t >= c.start - .02 && t < c.end - .02); if (c?.name && chord.textContent !== c.played) chord.textContent = c.played
+    }
+    function stop() { try { src.stop() } catch {} src = null; show(false); strings.restart() }
+    async function start() {
+      b.disabled = true
+      try {
+        ac ??= new AudioContext({sampleRate: 48000}); await ac.resume()
+        const got = await clip(song.id, riff.start, riff.end, ac); if (dead) return
+        const n = got[0].length, buf = ac.createBuffer(2, n + REST * 48000, 48000), f = 1200
+        got.forEach((g, i) => { const d = buf.getChannelData(i); d.set(g); for (let k = 0; k < f; k++) { d[k] *= k / f; d[n - 1 - k] *= k / f } })
+        src = ac.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(ac.destination); began = ac.currentTime + .05; src.start(began)
+        show(true); strings.restart()
+      } catch (x) { toast(x.message) }
+      b.disabled = false
+    }
+    strings.drive(() => src ? Math.max(0, ac.currentTime - began - (ac.outputLatency || ac.baseLatency || 0)) % (len + REST) : null, each)
+    taste.replaceChildren(h('div', {class: 'bar4'}, b, h('span', {class: 'what'}, h('b', {}, song.title), h('small', {}, `Bars ${riff.bar} to ${riff.bar + 3}, as Woodshed wrote them down`)), h('span', {class: 'ch'}, h('small', {}, 'Chord'), chord),
+      h('a', {class: 'btn', href: '#/song/' + song.id}, 'Open in the player', icon('arrow'))), box)
+    redraw = draw; draw(); each(riff.start)
+  }
+  const taste = h('div', {class: 'taste in', style: '--k:2'}), resized = () => redraw?.()
+  addEventListener('resize', resized)
   async function demo(s) {
     let song = null
     if (s) { wear(s.id); song = await api('/songs/' + s.id).catch(() => null) }
     if (dead) return
     const riff = song && strings.play(song)
-    cap.replaceChildren(h('span', {}, riff ? `${song.title}, ${riff.section.toLowerCase() || 'bar ' + riff.bar}` : 'Six strings, waiting for a song'), h('span', {}, 'Hold and drag across the strings to strum'))
+    if (riff) sample(song, riff)
+    cap.replaceChildren(h('span', {}, riff ? 'The same bars on the neck' : 'Six strings, waiting for a song'), h('span', {}, 'Drag across the strings to strum'))
   }
   const root = h('div', {class: 'home'}, head(), h('main', {}, h('section', {class: 'hero'}, h('div', {class: 'wrap split'}, h('div', {},
-    h('h1', {class: 'in'}, 'Hear a song, play its guitar part'),
-    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'This is a demo. Open a recording and use the real player: tab, neck, chords, fingerstyle, loop and speed. Adding your own songs needs the ', h('a', {href: 'https://github.com/venatius/woodshed'}, 'full version of Woodshed'), ', which runs on a computer.'), err]
+    h('h1', {class: 'in'}, 'Give it a recording, get tab you can play'),
+    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'Woodshed listens to a song, works out where your hands go, and puts brackets around the notes it is not sure of.'), err]
       : [h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
-        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), again), h('div', {class: 'wrap'}, picks),
+        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), DEMO ? h('div', {class: 'side2 in', style: '--k:1'}, h('p', {class: 'hint'}, 'This demo has four recordings to open. Your own songs need the full version, which runs on your computer.'), h('a', {class: 'link', href: 'https://github.com/venatius/woodshed'}, 'Get the full version'), again) : again), h('div', {class: 'wrap'}, picks, taste),
     h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list, DEMO && credit()))
   const over = e => { e.preventDefault(); root.classList.add('drag') }, out = e => { if (!e.relatedTarget) root.classList.remove('drag') }
   const drop = e => { e.preventDefault(); root.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) send(f) }
   if (!DEMO) addEventListener('dragover', over), addEventListener('dragleave', out), addEventListener('drop', drop)
   await swap(root); strings = stage(cv); refresh()
-  return () => { dead = true; strings?.close(); clearTimeout(timer); removeEventListener('dragover', over); removeEventListener('dragleave', out); removeEventListener('drop', drop) }
+  return () => { dead = true; ac?.close(); removeEventListener('resize', resized); strings?.close(); clearTimeout(timer); removeEventListener('dragover', over); removeEventListener('dragleave', out); removeEventListener('drop', drop) }
 }
 
 export async function progressPage(here = () => true) {

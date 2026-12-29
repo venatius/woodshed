@@ -1,5 +1,4 @@
 import {library, progressPage} from './library.js'
-import {openSong} from './song.js'
 
 export const app = document.getElementById('app')
 export const h = (tag, attrs = {}, ...kids) => {
@@ -69,11 +68,13 @@ async function route() {
   leave?.(); leave = null; closePop()
   const mine = ++turn; let done
   const [, page, id] = location.hash.split('/')
-  if (page === 'song' && id) done = await openSong(decodeURIComponent(id), () => mine === turn)
+  if (page === 'song' && id) done = await (await import('./song.js')).openSong(decodeURIComponent(id), () => mine === turn)
   else if (page === 'progress') done = await progressPage(() => mine === turn)
   else done = await library()
+  if (page !== 'song') (window.requestIdleCallback || setTimeout)(() => import('./song.js').catch(() => {}))     // ready for the first click
   if (mine === turn) leave = done; else done?.()       // the user moved on while this page was opening
 }
-theme(); motion(store.get('motion', true))
+// The local app is on by default; the public demo follows the visitor's own setting.
+theme(); motion(store.get('motion', !(window.WOODSHED_DEMO && matchMedia('(prefers-reduced-motion:reduce)').matches)))
 addEventListener('hashchange', route)
 route()
