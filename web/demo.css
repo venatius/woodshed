@@ -5,3 +5,4 @@
 .about h2{font-size:20px;line-height:1.2;margin-bottom:12px}
 .about a{color:inherit}
 .home .list{padding-bottom:56px}
+.hero .lead a{color:inherit;text-underline-offset:3px}
