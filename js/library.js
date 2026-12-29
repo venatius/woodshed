@@ -129,7 +129,7 @@ export async function library() {
   }
   const root = h('div', {class: 'home'}, head(), h('main', {}, h('section', {class: 'hero'}, h('div', {class: 'wrap split'}, h('div', {},
     h('h1', {class: 'in'}, 'Hear a song, play its guitar part'),
-    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'This is a demo. Open a recording and use the real player: tab, neck, chords, fingerstyle, loop and speed. Adding your own songs needs the full version of Woodshed, which runs on a computer.'), err]
+    ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'This is a demo. Open a recording and use the real player: tab, neck, chords, fingerstyle, loop and speed. Adding your own songs needs the ', h('a', {href: 'https://github.com/venatius/woodshed'}, 'full version of Woodshed'), ', which runs on a computer.'), err]
       : [h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
         h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), again), h('div', {class: 'wrap'}, picks),
     h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list, DEMO && credit()))

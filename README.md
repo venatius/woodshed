@@ -1,8 +1,8 @@
 # Woodshed demo
 
-**[Open the demo](https://venatius.github.io/woodshed-demo/)**
+**[Open the demo](https://venatius.github.io/woodshed/)**
 
-Woodshed listens to a song and writes one playable guitar part, with tab, chords, strumming and picking in time with the music. This is a demo: it plays 4 recordings that Woodshed has already listened to, in the real player. Adding your own songs needs the full version, which runs on a computer.
+Woodshed listens to a song and writes one playable guitar part, with tab, chords, strumming and picking in time with the music. This is a demo: it plays 4 recordings that Woodshed has already listened to, in the real player. Adding your own songs needs the [full version](https://github.com/venatius/woodshed), which runs on a computer.
 
 These files are made by a build step, so changes made here by hand are replaced by the next build.
 
