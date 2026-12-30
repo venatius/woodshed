@@ -522,3 +522,9 @@ def test_easy_keeps_a_climbing_phrase_under_the_same_hand():
     got = arrange.gather([*strum, *high], STD, 0)
     assert [n["midi"] for n in got] == [55, 60, 64, 60, 62]                       # the whole phrase, so its tune is kept
     assert [n["midi"] for n in arrange.gather(high, STD, 0)] == [72, 74]          # no strum near it: left where it was
+
+
+@pytest.mark.parametrize("label,want", [("D", "xx0232"), ("C", "x32010"), ("G", "320003"), ("Am", "x02210"), ("F", "xx3211"), ("E", "022100"), ("A", "x02220")])
+def test_easy_uses_the_shapes_beginners_learn(label, want):
+    v = arrange.simplest(shapes.voicings(*shapes.parse(label), T, 0, 12))
+    assert "".join("x" if f is None else str(f) for f in v) == want

@@ -82,7 +82,12 @@ def simplest(cands):
     """The shape a beginner would reach for: near the nut, few fingers, no barre."""
     def effort(v):
         n, barre = shapes.fingers_needed(v)
-        return n + 2.5 * barre + 0.5 * max((f for f in v if f), default=0) + 0.4 * sum(f is None for f in v)
+        on, fr = [s for s, f in enumerate(v) if f is not None], [f for f in v if f]
+        if len(fr) <= 4:                              # four fingers reach these one by one, as in an open D
+            n, barre = len(fr), False
+        gaps = on[-1] - on[0] + 1 - len(on)           # a silent string in the middle is hard to strum past
+        wide = max(fr, default=0) - min(fr, default=0) > 2
+        return n + 2.5 * barre + 0.5 * max(fr, default=0) + 3 * gaps + 1.5 * wide + 0.15 * on[0] + 1.3 * (5 - on[-1])
     full = [v for v in cands if sum(f is not None for f in v) >= 3]
     return min(full, key=effort) if full else None
 

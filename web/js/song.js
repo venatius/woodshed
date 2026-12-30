@@ -194,7 +194,9 @@ export async function openSong(id, here = () => true) {
     const ch = song.chords.filter(c => c.name)
     for (const s of song.sections) {
       root.append(h('h3', {}, s.label))
-      if (s.pattern.kind !== 'rest') root.append(h('p', {class: 'how'}, `${s.pattern.label}${s.pattern.kind === 'strum' && s.pattern.slots.length ? ': ' + s.pattern.slots.map(q => q.dir === 'D' ? 'down' : 'up').join(' ') : ''}`))
+      // Named the same way as the picking hand panel: what most of the section's bars do.
+      const most = picking().styles.map(r => [Math.min(r.last, s.last) - Math.max(r.first, s.first) + 1, r.kind]).filter(r => r[0] > 0).sort((a, b) => b[0] - a[0])[0]?.[1] || s.pattern.kind
+      if (most !== 'rest') root.append(h('p', {class: 'how'}, `${most === 'strum' && s.pattern.kind === 'strum' ? s.pattern.label : STYLE[most] || s.pattern.label}${most === 'strum' && s.pattern.kind === 'strum' && s.pattern.slots.length ? ': ' + s.pattern.slots.map(q => q.dir === 'D' ? 'down' : 'up').join(' ') : ''}`))
       const lines = song.lyrics.filter(l => l.start >= s.start - 1.2 && l.start < s.end - 1.2)
       const inSec = ch.filter(c => c.start >= s.start - 0.05 && c.start < s.end - 0.05), used = new Set()
       const chip = c => { const e = h('span', {}, ui.concert ? c.name : c.played); sheet.push({c, e}); used.add(c); return e }
@@ -315,7 +317,10 @@ export async function openSong(id, here = () => true) {
         if (s.c) lit(s.e, t >= s.c.start && t < s.c.end)
         else { const on = t >= s.l.start - .1 && t < s.l.end; lit(s.row, on); if (on) act = s; s.ws.forEach(w => lit(w.e, on && t >= w.w.t && t < w.end, 'sung')) }
       }
-      if (act && act !== line) { line = act; act.row.scrollIntoView({block: 'center', behavior: force ? 'auto' : 'smooth'}) }
+      // Between sung lines, stay with the last thing that started.
+      const from = s => s.c ? s.c.start : s.l.start - .1
+      act ??= sheet.reduce((q, s) => from(s) <= t + .02 && (!q || from(s) >= from(q)) ? s : q, null) ?? sheet[0]
+      if (act !== line) { line = act; (act.row || act.e).scrollIntoView({block: act.row || force ? 'center' : 'nearest', behavior: force ? 'auto' : 'smooth'}) }
     }
     const lo = sorted.findIndex(n => n.t > t - 3), now = [], soon = []
     if (lo >= 0) {

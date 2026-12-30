@@ -27,7 +27,7 @@ from filelock import FileLock
 from . import arrange, blend, check, form, fretting, harmony, learn, patterns, rhythm, shapes
 from .config import DATA, LIBRARY, TUNINGS, Plain, why
 
-VERSION = 4              # raise it when the tab is built differently: older songs are then rebuilt when opened
+VERSION = 5              # raise it when the tab is built differently: older songs are then rebuilt when opened
 STAGES = [("separate", "Separating the instruments"), ("rhythm", "Finding the beat"),
           ("chords", "Naming the chords"), ("notes", "Writing down the guitar notes"),
           ("lyrics", "Matching the lyrics"), ("form", "Marking the sections"), ("tab", "Choosing fingerings")]

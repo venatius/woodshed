@@ -112,7 +112,8 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
       const slim = unsure && tight && dx >= (String(n.fret).length * .56 + .66) * 11 + 1      // brackets still fit, a little smaller
       const label = n.tech === 'mute' && n.conf < 0.4 ? 'x' : unsure && (!tight || slim) ? `(${n.fret})` : String(n.fret)
       const snug = !tight && label.length * 10.5 + 5 > dx && vis.some(m => m !== n && m.string === n.string && Math.abs(m.x - n.x) < dx * 1.5)      // (16) beside another note
-      const size = slim ? 11 : snug ? Math.max(11, (dx - 3) / label.length / .56) : fs, w = tight || snug ? Math.min(dx - 1, label.length * size * .56 + 3) : label.length * 10.5 + 5
+      const crowd = tight && !slim && label.length > 1 && vis.some(m => m !== n && m.string === n.string && Math.abs(m.x - n.x) < dx * 1.5)      // 10 10 must not read as 1010
+      const size = slim ? 11 : crowd ? Math.max(9, Math.min(fs, (dx - 5) / label.length / .56)) : snug ? Math.max(11, (dx - 3) / label.length / .56) : fs, w = tight || snug ? Math.min(dx - 1, label.length * size * .56 + 3) : label.length * 10.5 + 5
       const g = el('g', {class: 'n' + (unsure ? ' unsure' : fair ? ' fair' : n.role === 'chord' ? ' chd' : '') + (n.fixed ? ' fixed' : ''), 'data-id': n.id},
         el('rect', {x: n.x - w / 2, y: y - 10, width: w, height: 20, rx: 4}), el('text', {x: n.x, y: y + size * .34, style: tight || snug ? `font-size:${Math.min(18, size)}px` : null}, label))
       if (n.tech === 'bend') g.append(el('path', {class: 'mark', d: `M${n.x + w / 2} ${y - 2}q9 -1 10 -15m-3.5 4l3.5 -5l3.5 5`}), el('text', {class: 'tech', x: n.x + w / 2 + 11, y: y - 20, style: 'font-size:12px;font-weight:400'}, {1: '½', 2: 'full'}[n.bend] || '1½'))
