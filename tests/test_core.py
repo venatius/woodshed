@@ -514,3 +514,11 @@ def test_cut_off_conversion_is_not_a_song(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         ingest.fetch("abcdefghijk", tmp_path)
     assert not (tmp_path / "song.wav").exists()
+
+
+def test_easy_keeps_a_climbing_phrase_under_the_same_hand():
+    strum = [{**note(0, m), "lock": (q, f)} for m, q, f in ((55, 3, 0), (60, 4, 1), (64, 5, 0))]
+    high = [note(1, 72), note(1.5, 74)]
+    got = arrange.gather([*strum, *high], STD, 0)
+    assert [n["midi"] for n in got] == [55, 60, 64, 60, 62]                       # the whole phrase, so its tune is kept
+    assert [n["midi"] for n in arrange.gather(high, STD, 0)] == [72, 74]          # no strum near it: left where it was

@@ -35,12 +35,12 @@ Tested on [GuitarSet](https://guitarset.weebly.com/), recordings where every not
 
 The last two differ because a wrong guess of the tuning or capo (2 of the 10 recordings) moves every note to other frets, even though the notes are right. Setting the tuning and capo in the Tuning panel fixes that.
 
-| The same kind of recording with a band around it, eleven recordings | Right note, within 50 ms |
+| The same kind of recording with a band around it | Right note, within 50 ms |
 |---|---|
 | Guitar alone | 0.93 |
 | Guitar mixed with drums, bass and the rest of a band, then separated again | 0.92 |
 
-The band is mixed in from other songs, so it does not play along with the guitar. That makes this a test of the separation, not of a real record. A real one, with distortion and layered guitars, is harder and has not been scored.
+This one scores the notes heard, before the tab is written. Of the twelve recordings used, one is left out because its reference notes start 0.4 seconds early. The band is mixed in from other songs, so it does not play along with the guitar. That makes this a test of the separation, not of a real record. A real one, with distortion and layered guitars, is harder and has not been scored.
 
 | Two guitars at once, four recordings | Share of its notes in the tab |
 |---|---|

@@ -45,6 +45,39 @@ def ease(notes, bars, sub, shape_at=None, tuning=None, capo=0):
     return out
 
 
+def gather(notes, tuning, capo, reach=5, near=4.0):
+    """Between strums near the nut, a phrase that climbs out of reach is played an octave lower, so the hand can stay.
+    The whole phrase moves, which keeps its tune. Phrases with no strum close by stay where they are."""
+    top, low = tuning[-1] + capo + reach, tuning[0] + capo
+    out, run, strum = [], [], None
+
+    def close(after):
+        if run:
+            by = min(run[0][0]["t"] - strum if strum is not None else near, after - run[-1][0]["t"] if after is not None else near)
+            hi = max(n["midi"] for g in run for n in g)
+            down = 12 if hi > top and by < near else 0
+            for g in run:
+                seen = set()
+                for n in g:
+                    m = n["midi"] - down if n["midi"] - down >= low else n["midi"]
+                    if m not in seen:
+                        seen.add(m)
+                        out.append({**n, "midi": m})
+        run.clear()
+    for g in fretting.group(notes):
+        t = g[0]["t"]
+        if any(n.get("lock") for n in g):
+            close(t)
+            out.extend(g)
+            strum = t
+            continue
+        if run and t - run[-1][0]["t"] > 1.5:
+            close(None)
+        run.append(g)
+    close(None)
+    return out
+
+
 def simplest(cands):
     """The shape a beginner would reach for: near the nut, few fingers, no barre."""
     def effort(v):
@@ -143,7 +176,7 @@ def fingerstyle(mel, chords, bars, sub, tuning, capo, guitar, easy=False, shape_
     low = tuning[0] + capo
     if mel:
         med = np.median([n["midi"] for n in mel])
-        octv = 12 * round((low + 26 - med) / 12)
+        octv = 12 * round((low + (22 if easy else 26) - med) / 12)     # easy: closer to the nut, where the bass is
     out = []
     by_bar = {}
     for n in mel:

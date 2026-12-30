@@ -12,6 +12,7 @@ from functools import lru_cache
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,7 +27,7 @@ from filelock import FileLock
 from . import arrange, blend, check, form, fretting, harmony, learn, patterns, rhythm, shapes
 from .config import DATA, LIBRARY, TUNINGS, Plain, why
 
-VERSION = 3              # raise it when the tab is built differently: older songs are then rebuilt when opened
+VERSION = 4              # raise it when the tab is built differently: older songs are then rebuilt when opened
 STAGES = [("separate", "Separating the instruments"), ("rhythm", "Finding the beat"),
           ("chords", "Naming the chords"), ("notes", "Writing down the guitar notes"),
           ("lyrics", "Matching the lyrics"), ("form", "Marking the sections"), ("tab", "Choosing fingerings")]
@@ -421,10 +422,12 @@ def add_sides(sid):
     if not raw.get("more"):
         song.status("done", "ready")
         return None
-    song.status("done", "ready", sides=True)        # the page says they are on their way, and a restart carries on from here
-    t = time.time()
+    t = time.time()                                 # the status says they are on their way, and a restart carries on from here
+    wanted = lambda: jload(song.dir / "status.json", {}).get("sides")
     try:
         got = do_notes(song, rh["bars"], sides=True)
+        if not wanted():                            # someone asked for a fresh listen meanwhile, which writes them again
+            return None
         with lock(sid):
             jsave(song.cache / "notes.json", {**raw, "parts": raw["parts"][:1] + got["parts"], "more": False})
         out = finish(sid)
@@ -432,7 +435,8 @@ def add_sides(sid):
         traceback.print_exc()                       # the song is complete without them, so this must not fail it
         return None
     finally:
-        song.status("done", "ready")
+        if wanted():
+            song.status("done", "ready")
     print(f"left and right: {time.time() - t:.0f}s", flush=True)
     return out
 
@@ -605,6 +609,10 @@ def build(sid, fixes):
     rh, raw = jload(song.cache / "rhythm.json"), jload(song.cache / "notes.json")
     ly, secs = jload(song.cache / "lyrics.json"), jload(song.cache / "form.json")
     bars = rh["bars"]
+    if len(secs) == 1 and 6 <= len(bars) <= 32:        # a short clip has no verses, so practise it four bars at a time
+        firsts = [k for k in range(0, len(bars), 4) if k == 0 or len(bars) - k >= 2]
+        secs = [{"name": "Bars", "label": f"Bars {a + 1} to {z}", "first": a, "last": z - 1, "start": bars[a]["start"], "end": bars[z - 1]["end"]}
+                for a, z in zip(firsts, [*firsts[1:], len(bars)])]
     chords, feats = jload(song.cache / "chords.json"), jload(song.cache / "harm.json")
     main = raw["parts"][0]["notes"] if raw["parts"] else []
     chords = harmony.fuse(chords, feats, bars, main) if feats else harmony.snap(chords, bars)
@@ -642,6 +650,7 @@ def build(sid, fixes):
         sh = picked[c["label"]]
         chart.append({**c, "name": shapes.name(*p, key["home"]), "played": rel,
                       "shape": shapes.shape_info(sh, capo) if sh else None,
+                      **({"easy": shapes.shape_info(plain[c["label"]], capo)} if plain[c["label"]] and plain[c["label"]] != sh else {}),
                       "alts": [list(v) for v in cand[:5]]})
     held = [(c["start"] - 0.04, c["end"] - 0.04, tuple(c["shape"]["frets"])) for c in chart if c["shape"]]
     starts = [h[0] for h in held]
@@ -677,7 +686,7 @@ def build(sid, fixes):
 
 
     def easy(ns, kind):
-        out = arrange.calm(arrange.ease(ns, bars, sub, easy_at, tun, capo), lambda x: fret(x, kind, easy_at, fretting.EASY))
+        out = arrange.calm(arrange.gather(arrange.ease(ns, bars, sub, easy_at, tun, capo), tun, capo), lambda x: fret(x, kind, easy_at, fretting.EASY))
         return [{k: v for k, v in n.items() if k != "weak"} for n in out]
     versions, info, unplaced = {}, [], []
     score0 = raw["parts"][0]["bar_score"] if raw["parts"] else [None] * len(bars)
@@ -756,8 +765,31 @@ def build(sid, fixes):
     return song_json
 
 
+def old(d):
+    """Was this song's tab written by an older Woodshed? Only the start of the file is read."""
+    try:
+        with (d / "song.json").open("rb") as f:
+            m = re.match(rb'\s*{\s*"version":\s*(\d+)', f.read(60))
+        return (not m or int(m[1]) < VERSION) and (d / "cache" / "notes.json").exists()
+    except OSError:
+        return False
+
+
+def freshen():
+    """Bring every song up to date while nobody is waiting for it, so none is slow to open after an update."""
+    for d in sorted(LIBRARY.iterdir()):
+        if old(d) and jload(d / "status.json", {}).get("state") not in ("working", "queued", "fetching"):
+            try:
+                finish(d.name)
+            except Exception:
+                traceback.print_exc()               # the old tab still opens
+
+
 if __name__ == "__main__":
     sid = sys.argv[1]
+    if sid == "--freshen":
+        freshen()
+        sys.exit()
     try:
         s = jload(LIBRARY / sid / "status.json", {})
         add_sides(sid) if s.get("sides") else analyse(sid)

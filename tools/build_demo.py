@@ -94,7 +94,7 @@ def song(name, sid, title, added):
         for sub in (3, 4):
             S = P.build(name, {"setup": s, "sub": sub})
             assert not S["lyrics"] and not S["youtube"] and not S["video"], "a GuitarSet recording has no words or video"
-            S.update(id=sid, title=title, artist="GuitarSet recording", draft=False, tunings={t: config.TUNINGS[t] for t in config.TUNINGS if t in {q["tuning"] for q in setups}})
+            S.update(id=sid, title=title, artist="From GuitarSet", draft=False, tunings={t: config.TUNINGS[t] for t in config.TUNINGS if t in {q["tuning"] for q in setups}})
             put(OUT / "data" / sid / f"{k}-{sub}.json", pack(S))
             if s == START and sub == first["sub"]:
                 mine = S

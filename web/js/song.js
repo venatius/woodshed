@@ -1,6 +1,6 @@
 import {app, api, h, DEMO, toast, theme, popover, closePop, store, swap, still, motion} from './app.js'
 import {Player} from './player.js'
-import {systems, chordBox, handBar, STYLE, timeline, barIndex, UNSURE, FAIR} from './draw.js'
+import {systems, chordBox, handBar, STYLE, timeline, barIndex, barFrac, UNSURE, FAIR} from './draw.js'
 import {icon} from './icons.js'
 import {art} from './library.js'
 import {makeNeck} from './neck.js'
@@ -17,7 +17,7 @@ export async function openSong(id, here = () => true) {
   const sound = p.load(id, q => more_(q)); sound.catch(() => {})
   try { song = await api('/songs/' + id) } catch (x) {
     p.close(); if (!here()) return
-    app.replaceChildren(h('div', {class: 'load'}, h('p', {}, x.message), h('a', {class: 'link', href: '#/'}, 'Back to your songs'))); return
+    app.replaceChildren(h('div', {class: 'load'}, h('p', {}, x.message), h('a', {class: 'link', href: '#/'}, 'Back to all songs'))); return
   }
   if (!here()) return p.close()
   document.title = `${song.title}, Woodshed`; wear(id)
@@ -45,10 +45,10 @@ export async function openSong(id, here = () => true) {
     const t = song.tuning, at = [...top.querySelectorAll('button')].indexOf(document.activeElement)
     if (!segs.length) segs = [seg([['main', 'Guitar part', 'What the record plays, as one part you can perform (1)'], ['finger', 'Fingerstyle', 'Bass, tune and chords on one guitar (2)'], ['chords', 'Chords', 'Lyrics, chords and strumming (3)']], () => ui.view, k => view(k), 'View'),
       seg([['easy', 'Easy'], ['full', 'Full']], () => ui.level, k => { ui.level = k; save(); draw() }, 'Difficulty')]
-    segs[1].hidden = ui.view === 'chords'
+    segs[1].classList.toggle('gone', ui.view === 'chords')
     const pic = art(song); pic.style.viewTransitionName = 'art'
     const old = top.querySelector('.who .art')
-    top.replaceChildren(h('div', {class: 'who'}, h('a', {class: 'ico', href: '#/', 'aria-label': 'Back to your songs'}, icon('back')), old || pic, h('div', {class: 'name'}, h('h1', {}, song.title), h('span', {}, song.artist || ''))),
+    top.replaceChildren(h('div', {class: 'who'}, h('a', {class: 'ico', href: '#/', 'aria-label': 'Back to all songs'}, icon('back')), old || pic, h('div', {class: 'name'}, h('h1', {}, song.title), h('span', {}, song.artist || ''))),
       h('div', {class: 'views', style: 'display:flex;gap:8px'}, ...segs),
       h('div', {class: 'acts'}, h('button', {class: 'setup num', title: 'Tuning and capo', onclick: e => setup(e.currentTarget)}, icon('tune'), h('span', {}, t.name + (song.capo ? `, capo ${song.capo}` : '')), h('span', {class: 'opt', style: 'color:var(--ink3)'}, `${song.key.name}, ${Math.round(song.bpm)} bpm`)),
         DEMO ? null : h('button', {class: 'ico', 'aria-label': 'Watch the hands in a video', title: 'Watch the hands in a video', onclick: e => video(e.currentTarget)}, icon('video')),
@@ -163,6 +163,8 @@ export async function openSong(id, here = () => true) {
   }
 
   // ---------- drawing ----------
+  // Easy has its own simpler shapes, so the chord box, the neck and the tab always agree.
+  const held = c => ui.level === 'easy' && ui.view !== 'chords' && c?.easy || c?.shape
   const notes = () => song.versions[ui.view === 'finger' ? 'finger' : part]?.[ui.level] || []
   // What the picking hand does in the version on screen. The chord sheet goes with the guitar part.
   const picking = () => (ui.view === 'finger' ? song.hands.finger : ui.view === 'chords' ? song.hands.main : song.hands[part])?.[ui.view === 'chords' ? 'full' : ui.level] || {strokes: [], styles: []}
@@ -213,7 +215,13 @@ export async function openSong(id, here = () => true) {
         ws.forEach(x => { const c = x.e.querySelectorAll('.c'); if (c.length) x.e.style.minWidth = [...c].reduce((q, y) => q + y.textContent.length * 13 + 10, 0) + 'px' })
         root.append(row); sheet.push({l, row, ws}); rowOf(tail)
       })
-      if (!lines.length) rowOf(inSec)
+      // Without words the chords are laid out bar by bar. A bar with no new chord keeps the last one.
+      if (!lines.length) root.append(h('div', {class: 'grid4'}, ...song.bars.slice(s.first, s.last + 1).map((b, k) => {
+        const mine = inSec.filter(c => c.start >= b.start - .05 && c.start < b.end - .05), cell = h('div', {class: 'cell'}, h('small', {class: 'num'}, s.first + k + 1))
+        if (!mine.length) cell.append(h('span', {class: 'same', title: 'Same chord'}, '%'))
+        for (const c of mine) { const e = chip(c); e.className = 'cc'; e.style.gridColumn = Math.min(song.meter, 1 + Math.round(barFrac(b, c.start) * song.meter)); cell.append(e) }
+        cell.style.setProperty('--m', song.meter); return cell
+      })))
     }
     score.replaceChildren(root)
   }
@@ -253,6 +261,7 @@ export async function openSong(id, here = () => true) {
   }
   pp.onclick = toggle
   p.onend = () => { glyph(false); frame(true) }
+  p.onlost = () => { glyph(false); frame(true); toast('This part of the recording did not load. Press Play to try again.') }
   p.onloop = () => { passes++; if (ramp) { const r = Math.min(ramp, p.rate + .05); if (r > p.rate + .001) { p.setRate(r); showSpeed(); toast(`Loop ${passes + 1}, ${Math.round(r * 100)}%`) } } }
   function speed(d) { p.setRate(Math.round(Math.max(.3, Math.min(1.25, p.rate + d)) * 100) / 100); showSpeed() }
   function setLoop(l) { loop = l; passes = 0; p.setLoop(l); press(loopB, !!l); if (!l && ramp) toggleRamp(); const s = score.scrollTop; draw(); stay(s) }
@@ -318,7 +327,7 @@ export async function openSong(id, here = () => true) {
     }
     const ci = song.chords.findIndex(c => t >= c.start - .02 && t < c.end - .02), c = song.chords[ci] ?? (t < song.chords[0]?.start ? song.chords.find(x => x.name) : undefined)
     const taken = new Set(now.map(n => n.string))
-    neckMoving = nk.draw(now, soon.filter(n => !taken.has(n.string) || !p.playing), ui.view === 'chords' || !now.length ? c?.shape : null, t, p.playing)
+    neckMoving = nk.draw(now, soon.filter(n => !taken.has(n.string) || !p.playing), ui.view === 'chords' || !now.length ? held(c) : null, t, p.playing)
     const nx = song.chords.slice(ci + 1).find(x => x.name && x.label !== c?.label)
     if (ci !== shown || force) { shown = ci; drawSide(c, nx) }
     const bi = barIndex(song.bars, t)
@@ -338,8 +347,8 @@ export async function openSong(id, here = () => true) {
   function drawSide(c, n) {
     const nm = x => ui.concert ? x.name : x.played, name = c?.name ? nm(c) : '–'
     wait = h('i')
-    nowBox.replaceChildren(h('div', {class: 'now'}, h('div', {}, h('small', {}, 'Chord'), h('span', {class: 'cn' + (name.length > 4 ? ' long' : '')}, name), h('div', {class: 'as'}, c?.name && song.capo && !ui.concert ? `Sounds as ${c.name}` : '')), chordBox(c?.shape)),
-      h('div', {class: 'next', style: 'margin-top:16px'}, ...(n ? [h('div', {}, h('small', {}, 'Next'), h('b', {}, nm(n)), h('div', {class: 'when'}, wait)), n.shape ? chordBox(n.shape, true) : null].filter(Boolean) : [h('small', {}, 'Last chord of the song')])))
+    nowBox.replaceChildren(h('div', {class: 'now'}, h('div', {}, h('small', {}, 'Chord'), h('span', {class: 'cn' + (name.length > 4 ? ' long' : '')}, name), h('div', {class: 'as'}, c?.name && song.capo && !ui.concert ? `Sounds as ${c.name}` : '')), chordBox(held(c))),
+      h('div', {class: 'next', style: 'margin-top:16px'}, ...(n ? [h('div', {}, h('small', {}, 'Next'), h('b', {}, nm(n)), h('div', {class: 'when'}, wait)), held(n) ? chordBox(held(n), true) : null].filter(Boolean) : [h('small', {}, 'Last chord of the song')])))
   }
   // Runs while something moves, then rests. Anything that changes the picture calls frame, which wakes it.
   const spin = now => { raf = 0; if (!dead) { if (p.playing || neckMoving) frame(false, false, smooth(now)); else wake() } }
@@ -385,7 +394,7 @@ export async function openSong(id, here = () => true) {
     const f = map[k] || map[k.toLowerCase()]
     if (f) { if (e.target.type === 'range' && k.startsWith('Arrow')) return; if (e.target.tagName === 'BUTTON' && k === ' ') e.target.blur(); e.preventDefault(); f() }
   }
-  const view = k => { ui.view = k; save(); segs[1].hidden = k === 'chords'; segs.forEach(x => x.sync()); draw(); score.classList.remove('in'); void score.offsetWidth; score.classList.add('in') }
+  const view = k => { ui.view = k; save(); segs[1].classList.toggle('gone', k === 'chords'); segs.forEach(x => x.sync()); draw(); score.classList.remove('in'); void score.offsetWidth; score.classList.add('in') }
   const draft = song.draft, chip = h('div', {class: 'chip', role: 'status'}, 'Quick draft')
   if (draft) root.append(chip)
   let rz; const onsize = () => { clearTimeout(rz); rz = setTimeout(() => { segs.forEach(x => x.sync()); draw() }, 150) }
@@ -404,7 +413,9 @@ export async function openSong(id, here = () => true) {
       if (saving) return
       if (draft) { sessionStorage.setItem('ws.new', id); return location.reload() }            // the sound was replaced too; the page comes back at the same bar
       try { song = await api('/songs/' + id) } catch (x) { return toast(x.message) }
+      if (!song.parts.some(q => q.id === part)) part = 'main'      // the left and right guitars come a little later
       note.remove(); drawTop(); draw()
+      api(`/songs/${id}/status`).then(s => s.sides && sides(), () => {})
       const n = song.lost_fixes?.length ?? song.lost_fixes
       if (n) toast(`${n} of your fixes no longer matched a note and were left out.`)
     }

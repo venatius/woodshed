@@ -168,6 +168,7 @@ def test_left_and_right_guitars_join_after_the_song_is_ready(lib, monkeypatch):
     pl, d = lib
     (d / "cache").mkdir()
     side_song(pl, d)
+    pl.Song(d.name).status("done", "ready", sides=True)
     seen = []
 
     def notes(song, bars, sides=False):
@@ -187,6 +188,7 @@ def test_a_failure_in_the_side_guitars_leaves_the_song_ready(lib, monkeypatch):
     pl, d = lib
     (d / "cache").mkdir()
     side_song(pl, d)
+    pl.Song(d.name).status("done", "ready", sides=True)
 
     def broken(*a, **k):
         raise RuntimeError("no graphics chip")
@@ -195,3 +197,38 @@ def test_a_failure_in_the_side_guitars_leaves_the_song_ready(lib, monkeypatch):
     s = pl.jload(d / "status.json")
     assert s["state"] == "ready" and not s["sides"] and not s["error"]
     assert [p["id"] for p in pl.jload(d / "cache" / "notes.json")["parts"]] == ["main"]
+
+
+def test_listen_again_during_the_side_guitars_stays_queued(lib, monkeypatch):
+    pl, d = lib
+    (d / "cache").mkdir()
+    side_song(pl, d)
+    pl.Song(d.name).status("done", "ready", sides=True)
+
+    def asked(song, bars, sides=False):              # what the server writes when someone presses Listen again
+        pl.jsave(d / "status.json", {"state": "queued", "sides": False})
+        return {"parts": [{"id": "left"}]}
+    monkeypatch.setattr(pl, "do_notes", asked)
+    assert pl.add_sides(d.name) is None
+    assert pl.jload(d / "status.json")["state"] == "queued"
+
+
+def test_a_crash_in_the_side_guitars_keeps_the_song_ready(lib):
+    pl, d = lib
+    s = importlib.import_module("engine.server")
+    pl.jsave(d / "song.json", {})
+    pl.Song(d.name).status("done", "ready", sides=True)
+    s.run([sys.executable, "-c", "raise SystemExit(3)"], d, d.name)
+    got = pl.jload(d / "status.json")
+    assert got["state"] == "ready" and got["sides"]
+
+
+def test_older_songs_are_brought_up_to_date(lib, monkeypatch):
+    pl, d = lib
+    (d / "cache").mkdir()
+    side_song(pl, d)
+    pl.jsave(d / "song.json", {"version": pl.VERSION - 1})
+    assert pl.old(d)
+    monkeypatch.setattr(pl, "finish", lambda sid: pl.jsave(d / "song.json", {"version": pl.VERSION}))
+    pl.freshen()
+    assert not pl.old(d)

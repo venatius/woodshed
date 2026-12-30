@@ -1,7 +1,7 @@
 import {app, api, h, toast, theme, popover, closePop, store, swap, DEMO} from './app.js'
 import {icon} from './icons.js'
 import {stage, REST} from './strings.js'
-import {excerpt} from './draw.js'
+import {excerpt, UNSURE} from './draw.js'
 import {clip} from './sound.js'
 import {finishOf, wear} from './finish.js'
 
@@ -129,9 +129,9 @@ export async function library() {
     const face = h('span', {class: 'g'}), word = h('span', {}, 'Play this'), b = h('button', {class: 'btn main hear', onclick: () => src ? stop() : start()}, face, word)
     const show = on => { face.innerHTML = glyph(on); word.textContent = on ? 'Pause' : 'Play this' }
     show(false)
-    const len = riff.end - riff.start, first = riff.bar - 1, N = song.versions.main.full
+    const len = riff.end - riff.start, first = riff.bar - 1, final = first + riff.bars - 1, N = song.versions.main.full, doubt = N.find(n => n.bar >= first && n.bar <= final && n.conf < UNSURE)
     let at = [], was = 0
-    const draw = () => { const w = box.clientWidth; if (!w || w === was) return; was = w; at = excerpt(song, N, first, first + 3, w, w < 640 ? 2 : 4); box.replaceChildren(...at.map(s => s.svg)) }
+    const draw = () => { const w = box.clientWidth; if (!w || w === was) return; was = w; at = excerpt(song, N, first, final, w, w < 640 ? 1 : 2); box.replaceChildren(...at.map(s => s.svg)) }
     const set = (e, on) => { if (e._on !== on) { e._on = on; e.classList.toggle('on', on) } }
     const each = t => {
       for (const s of at) {
@@ -155,8 +155,8 @@ export async function library() {
       b.disabled = false
     }
     strings.drive(() => src ? Math.max(0, ac.currentTime - began - (ac.outputLatency || ac.baseLatency || 0)) % (len + REST) : null, each)
-    taste.replaceChildren(h('div', {class: 'bar4'}, b, h('span', {class: 'what'}, h('b', {}, song.title), h('small', {}, `Bars ${riff.bar} to ${riff.bar + 3}, as Woodshed wrote them down`)), h('span', {class: 'ch'}, h('small', {}, 'Chord'), chord),
-      h('a', {class: 'btn', href: '#/song/' + song.id}, 'Open in the player', icon('arrow'))), box)
+    taste.replaceChildren(h('div', {class: 'bar4'}, b, h('span', {class: 'what'}, h('b', {}, song.title), h('small', {}, `Bars ${riff.bar} to ${final + 1}, as Woodshed wrote them down`)), h('span', {class: 'ch'}, h('small', {}, 'Chord'), chord),
+      h('a', {class: 'btn', href: '#/song/' + song.id}, 'Open in the player', icon('arrow'))), box, doubt ? h('p', {class: 'key'}, h('b', {class: 'num'}, `(${doubt.fret})`), 'In brackets: not sure, check by ear') : '')
     redraw = draw; draw(); each(riff.start)
   }
   const taste = h('div', {class: 'taste in', style: '--k:2'}), resized = () => redraw?.()
@@ -165,7 +165,7 @@ export async function library() {
     let song = null
     if (s) { wear(s.id); song = await api('/songs/' + s.id).catch(() => null) }
     if (dead) return
-    const riff = song && strings.play(song)
+    const riff = song && strings.play(song, innerWidth < 700 ? 2 : 4)
     if (riff) sample(song, riff)
     cap.replaceChildren(h('span', {}, riff ? 'The same bars on the neck' : 'Six strings, waiting for a song'), h('span', {}, 'Drag across the strings to strum'))
   }
@@ -173,7 +173,7 @@ export async function library() {
     h('h1', {class: 'in'}, 'Give it a recording, get tab you can play'),
     ...(DEMO ? [h('p', {class: 'lead in', style: '--k:1'}, 'Woodshed listens to a song, works out where your hands go, and puts brackets around the notes it is not sure of.'), err]
       : [h('form', {class: 'add in', style: '--k:1', onsubmit: submit}, input, go),
-        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), DEMO ? h('div', {class: 'side2 in', style: '--k:1'}, h('p', {class: 'hint'}, 'This demo has four recordings to open. Your own songs need the full version, which runs on your computer.'), h('a', {class: 'link', href: 'https://github.com/venatius/woodshed'}, 'Get the full version'), again) : again), h('div', {class: 'wrap'}, picks, taste),
+        h('p', {class: 'hint in', style: '--k:2'}, 'Or drop an audio file here, or ', h('button', {class: 'link', type: 'button', onclick: () => file.click()}, 'choose one')), file, err])), DEMO ? h('div', {class: 'side2 in', style: '--k:1'}, h('p', {class: 'hint'}, 'This demo has four recordings to open. Your own songs need the full version, which runs on your computer.'), h('a', {class: 'link', href: 'https://github.com/venatius/woodshed'}, 'See how it was built'), again) : again), h('div', {class: 'wrap'}, picks, taste),
     h('div', {class: 'neckline in', style: '--k:3'}, cv, cap)), list, DEMO && credit()))
   const over = e => { e.preventDefault(); root.classList.add('drag') }, out = e => { if (!e.relatedTarget) root.classList.remove('drag') }
   const drop = e => { e.preventDefault(); root.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) send(f) }
@@ -191,10 +191,15 @@ export async function progressPage(here = () => true) {
   const names = {note: 'Notes moved or removed', missed: 'Notes added', chord: 'Chords renamed', shape: 'Chord shapes chosen', setup: 'Tuning or capo changed'}
   const fixes = Object.entries(r.corrections)
   await swap(h('div', {class: 'home'}, head('progress'), h('main', {class: 'wrap prog'}, h('h1', {}, 'How accurate it is'),
-    h('section', {}, h('h2', {}, 'Test scores'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Measured on GuitarSet, real guitar recordings where the right string and fret of every note is known. These are clean recordings of one guitar with the tuning already set, so full songs, and songs where the capo is guessed wrong, score lower.'),
+    h('section', {}, h('h2', {}, 'What to expect'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Measured on 29 December 2026 with GuitarSet, real guitar recordings where the right string and fret of every note is known. The players were not used to tune the app.'),
+      h('table', {class: 'marks'}, ...[
+        ['One guitar', 'Right notes', .9], ['One guitar, tuning set by you', 'Right string and fret', .83], ['One guitar, tuning guessed', 'Right string and fret', .69],
+        ['One guitar taken out of a full band', 'Right notes', .92], ['Two guitars at once', 'Lead notes kept in the tab', .66]].map(([a, b, v]) => h('tr', {}, h('td', {}, a), h('td', {}, b), h('td', {class: 'gauge'}, h('i', {style: `--v:${v}`})), h('td', {class: 'n'}, pct(v))))),
+      h('p', {class: 'hint', style: 'margin:16px 0 0'}, 'These are clean recordings and small tests: ten, eleven and four pieces. The band test uses other recordings, where the guitar alone scores 93%. A real record with distortion and layered guitars is harder, so trust the brackets and your ears.')),
+    h('section', {}, h('h2', {}, 'Test scores over time'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'One clean guitar with the tuning already set.'),
       r.bench.length ? h('table', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'What changed'), h('th', {class: 'n'}, 'Right notes'), h('th', {class: 'n'}, 'Right string and fret')),
         ...r.bench.map(b => h('tr', {}, h('td', {class: 'num'}, b.date), h('td', {}, b.note), h('td', {class: 'n'}, pct(b.notes)), h('td', {class: 'n'}, pct(b.fretting))))) : h('p', {class: 'hint'}, 'No test runs yet.')),
     ...(DEMO ? [] : [h('section', {}, h('h2', {}, 'What you have taught it'), fixes.length ? h('table', {}, ...fixes.map(([k, v]) => h('tr', {}, h('td', {}, names[k] || k), h('td', {class: 'n'}, v)))) : h('p', {class: 'hint'}, 'No fixes yet. Click any note or chord in a song to correct it.')),
-    h('section', {}, h('h2', {}, 'Suggested upgrades'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Woodshed never changes its own code. Copy a suggestion if you want it made.'),
+    DEMO ? '' : h('section', {}, h('h2', {}, 'Suggested upgrades'), h('p', {class: 'hint', style: 'margin:0 0 16px'}, 'Woodshed never changes its own code. Copy a suggestion if you want it made.'),
       ...(r.suggestions.length ? r.suggestions.map(t => h('div', {class: 'tip'}, h('b', {}, t.title), h('span', {}, t.why), h('button', {class: 'btn', onclick: () => navigator.clipboard.writeText(`${t.title}. ${t.why} ${t.change} Keep the change only if the test score goes up.`).then(() => toast('Copied'))}, 'Copy suggestion'))) : [h('p', {class: 'hint'}, 'None yet. They appear once your fixes show a pattern.')]))]))))
 }

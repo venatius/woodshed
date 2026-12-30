@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import imports, ingest, learn, shapes
 from .config import DATA, LIBRARY, PLAYING, TUNINGS, Plain, playing, why
-from .pipeline import AFTER, VERSION, Song, build, finish, is_draft, jload, jsave, lock, save, start_over
+from .pipeline import AFTER, VERSION, Song, build, finish, is_draft, old, jload, jsave, lock, save, start_over
 
 # Windows can have the wrong types registered, and browsers then refuse to run the scripts.
 for _t, _e in (("text/javascript", ".js"), ("text/javascript", ".mjs"), ("font/woff2", ".woff2"), ("image/svg+xml", ".svg")):
@@ -201,6 +201,8 @@ def run(cmd, d, sid, part=""):
             jsave(d / part / "status.json", {"state": "failed", "error": "Watching the video stopped early. Try again."})
         return
     s = jload(d / "status.json", {})
+    if s.get("state") == "ready" and s.get("sides"):    # only the left and right guitars were lost. The next start tries them again
+        return
     if p.returncode and s.get("state") != "failed":
         Song(sid).status("failed", "failed", "Processing stopped early. Try again.")
 
@@ -253,6 +255,8 @@ def boot():
         except Exception:                       # one song in trouble must not stop the app
             traceback.print_exc()
     threading.Thread(target=worker, daemon=True).start()
+    if any(old(d) for d in LIBRARY.iterdir() if d.is_dir()):
+        leash.start([sys.executable, "-W", "ignore", "-m", "engine.pipeline", "--freshen"], cwd=ROOT)
 
 
 def mend(p, quick=True):
@@ -449,6 +453,9 @@ def opened(sid, d):
         s = jload(d / "song.json")
     if not s:
         raise HTTPException(409, "This song is still being worked out.")
+    if s.get("version", 0) < VERSION:                   # perhaps being brought up to date right now
+        with contextlib.suppress(Exception), lock(sid):
+            s = jload(d / "song.json") or s
     if s.get("version", 0) < VERSION and not busy(d) and (d / "cache" / "notes.json").exists():
         try:
             s = finish(sid)                             # made by an older Woodshed: a few seconds bring it up to date

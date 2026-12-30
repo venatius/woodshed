@@ -32,5 +32,13 @@ try {
   ok('sideways phone keeps moving', await js(`return document.querySelector('.sys .cur.on') && __ws.p.time !== ${a}`)); ok('sideways phone has Back and Loop', await js(`return ['.who a', '.dock .tog', '.tl'].every(q => document.querySelector(q)?.getBoundingClientRect().width > 20)`)); ok('sideways page fits', await js(wide))
   await size(390, 844, true); await sleep(500); ok('player fits a phone', await js(wide))
   await size(1440, 900); await sleep(300); for (const k of ['2', '3', 'e', '1', 'e']) { await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '${k}', bubbles: true}))`); await sleep(250) }
+  if (await js('return !window.WOODSHED_DEMO')) {
+    // One piece of sound that never arrives must say so, and Play must fetch it again.
+    await js(`const real = window.fetch; window.fetch = (u, ...a) => window.__cut && String(u).includes('/piece') && +new URL(u, location).searchParams.get('at') >= 36 ? Promise.resolve(new Response('', {status: 500})) : real(u, ...a); window.__cut = true; const h = location.hash; location.hash = '#/'; await new Promise(r => setTimeout(r, 900)); location.hash = h`)
+    await until(`window.__ws?.p.ready && __ws.p.next === 3`); await js(`__ws.p.pause(); __ws.p.seek(60); document.querySelector('.pp').click()`)
+    ok('missing sound is reported', await until(`document.querySelector('#toast.on')?.innerText.includes('did not load') && !__ws.p.playing && !__ws.p.starting`))
+    await js(`window.__cut = false; document.querySelector('.pp').click()`); ok('and plays once it is back', await until(`__ws.p.playing && __ws.p.time > 60.2`))
+    await js(`document.querySelector('.pp').click()`)
+  }
   ok('every view opens', await js(`return !!document.querySelector('.score .n')`)); ok('no script errors', !errors.length, errors.join('\n'))
 } finally { await call('Browser.close').catch(() => {}); await sleep(300); browser.kill(); try { fs.rmSync(dir, {recursive: true, force: true}) } catch {} process.exit(bad ? 1 : 0) }

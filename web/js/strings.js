@@ -1,5 +1,6 @@
 // Six strings that move the way strings do: plucked at a point, ringing in a few harmonics, dying away.
 import {still} from './app.js'
+import {UNSURE} from './draw.js'
 const MODES = 5
 export class Str {
   constructor(i) { this.i = i; this.a = new Float32Array(MODES); this.t0 = 0; this.from = 0; this.hz = 7 + i * 1.3 }
@@ -91,6 +92,9 @@ export function stage(cv) {
     c.clearRect(0, 0, w, h)
     c.strokeStyle = css.fret; c.lineWidth = 1
     for (let f = 1; f <= NAMES; f++) { const x = Math.round(X(f)) + .5; if (x > w) break; c.beginPath(); c.moveTo(x, Y(5, h) - 10); c.lineTo(x, Y(0, h) + 10); c.stroke() }
+    c.fillStyle = css.fret                             // the nut and the position dots, so it reads as a guitar neck
+    c.fillRect(0, Y(5, h) - 10, 6, Y(0, h) - Y(5, h) + 20)
+    for (const f of [3, 5, 7, 9, 12]) { const x = (X(f - 1) + X(f)) / 2; if (x > w) break; for (const y of f === 12 ? [1.5, 3.5] : [2.5]) { c.beginPath(); c.arc(x, Y(y, h), 7, 0, 7); c.fill() } }
     let moving = false
     S.forEach((s, i) => { c.strokeStyle = css.str; c.lineWidth = 2.6 - i * .3; moving = s.draw(c, 0, w, Y(i, h), now) || moving })
     for (const n of hits) {
@@ -119,10 +123,10 @@ export function stage(cv) {
   const out = () => { last = null }
   cv.addEventListener('pointermove', move); cv.addEventListener('pointerleave', out)
   addEventListener('resize', wake); document.addEventListener('visibilitychange', wake); wake()
-  return {wake, drive(clock_, each) { follow = clock_; ontime = each; wake() }, restart() { t0 = clock(); tick.t = 0; k = 0; wake() }, play(s) { song = s; riff = pickRiff(s); shape = s?.chords.find(c => c.shape)?.shape.frets ?? null; t0 = clock(); tick.t = 0; k = 0; wake(); return riff }, close() { dead = true; cancelAnimationFrame(raf); io.disconnect(); mo.disconnect(); removeEventListener('resize', wake); document.removeEventListener('visibilitychange', wake) }}
+  return {wake, drive(clock_, each) { follow = clock_; ontime = each; wake() }, restart() { t0 = clock(); tick.t = 0; k = 0; wake() }, play(s, bars = 4) { song = s; riff = pickRiff(s, bars); shape = s?.chords.find(c => c.shape)?.shape.frets ?? null; t0 = clock(); tick.t = 0; k = 0; wake(); return riff }, close() { dead = true; cancelAnimationFrame(raf); io.disconnect(); mo.disconnect(); removeEventListener('resize', wake); document.removeEventListener('visibilitychange', wake) }}
 }
 // The four bars that were heard most clearly and have the most going on, away from plain strumming.
-function pickRiff(song) {
+function pickRiff(song, bars) {
   const N = song?.versions?.main?.full; if (!N?.length) return null
   let best = null
   for (let b = 0; b + 4 <= song.bars.length; b++) {
@@ -133,5 +137,9 @@ function pickRiff(song) {
   }
   if (!best) return null
   const sec = song.sections.findLast(s => s.first <= best.b)
-  return {notes: best.notes.sort((x, y) => x.t - y.t), start: song.bars[best.b].start, end: song.bars[best.b + 3].end, bar: best.b + 1, section: sec?.label || ''}
+  if (bars < 4) {                                      // a small screen shows the half with a doubtful note in it, or the first
+    const half = best.notes.filter(n => n.bar < best.b + 2).some(n => n.conf < UNSURE) || !best.notes.some(n => n.conf < UNSURE) ? 0 : 2
+    best.b += half; best.notes = best.notes.filter(n => n.bar >= best.b && n.bar < best.b + 2)
+  }
+  return {bars, notes: best.notes.sort((x, y) => x.t - y.t), start: song.bars[best.b].start, end: song.bars[best.b + bars - 1].end, bar: best.b + 1, section: sec?.label || ''}
 }
