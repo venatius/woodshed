@@ -65,6 +65,8 @@ With only four two-guitar recordings, treat those shares as rough: the lead kept
 
 **How sure it is:** plain numbers were heard clearly. Numbers in brackets, and bars with a wavy pencil line, need checking by ear. Thin strum arrows are suggested from the rhythm; thick ones were heard.
 
+**Repeated strums:** a chord strummed over and over is written once, then each strum is a single line. A different shape or a clearly heard extra note is still written. Doubtful notes inside those strums are left out. Click a line to see every note in that bar, or press More, Repeated strums, Every note.
+
 **Fix things:** click a note or chord. Double-click a string to add a note. Ctrl+Z undoes. Fixes survive "Listen again".
 
 **Watch the hands in a video:** the same note can be played in several places, and sound alone cannot always tell which. Press the camera button and paste a lesson, cover or live video of the song. Woodshed finds the guitar neck by itself and follows both hands. Each hand changes the tab only when it fits the notes clearly better than chance. If the neck is too hard to find, the app asks you to click its four corners. It works best with a still camera and the whole neck in view.
@@ -113,6 +115,7 @@ Code is here. Python, models, songs and test recordings are in `%USERPROFILE%\.w
 & "$HOME\.woodshed\venv\Scripts\python.exe" -m pytest -q tests
 & "$HOME\.woodshed\venv\Scripts\python.exe" tests/bench_app.py --save "what changed"
 & "$HOME\.woodshed\venv\Scripts\python.exe" tests/bench_fretting.py 60 --fit
+node --test tests/strum.test.mjs
 node tests/page.mjs
 ```
 
