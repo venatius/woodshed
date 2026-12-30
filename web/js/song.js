@@ -79,6 +79,7 @@ export async function openSong(id, here = () => true) {
     const parts = song.parts.length > 1 ? [h('label', {}, 'Which guitar'), h('div', {class: 'opts'}, ...song.parts.map(q => h('button', {'aria-pressed': String(part === q.id), onclick: () => { part = q.id; ui.view = 'main'; save(); closePop(); drawTop(); draw() }}, q.label)))] : []
     popover(anchor, [h('h3', {}, 'More'),
       ...parts, h('label', {}, 'Bars on each line'), h('div', {class: 'opts'}, ...[1, 2, 3, 4].map(n => h('button', {'aria-pressed': String(ui.per === n), onclick: () => { ui.per = n; save(); closePop(); draw() }}, n))),
+      h('label', {}, 'Repeated strums'), h('div', {class: 'opts'}, ...[['short', 'Once, then the rhythm'], ['all', 'Every note']].map(([k, l]) => h('button', {'aria-pressed': String((ui.strums || 'short') === k), onclick: () => { ui.strums = k; open.clear(); save(); closePop(); draw() }}, l))),
       h('label', {}, 'Feel'), h('div', {class: 'opts'}, h('button', {'aria-pressed': String(song.sub === 4), onclick: () => fix({kind: 'sub', sub: 4})}, 'Straight'), h('button', {'aria-pressed': String(song.sub === 3), onclick: () => fix({kind: 'sub', sub: 3})}, 'Shuffle or triplets')),
       h('label', {class: 'ck'}, h('input', {type: 'checkbox', checked: !!ui.concert, onchange: e => { ui.concert = e.target.checked; save(); draw() }}), 'Show real chord names, ignoring the capo'),
       h('label', {}, `Guitar finish: ${finishOf(id)[0]}`), h('div', {class: 'opts'}, ...FINISHES.map(([n, c], k) => h('button', {class: 'fin', title: n, 'aria-label': n, 'aria-pressed': String(finishOf(id)[0] === n), style: `background:${c}`, onclick: () => { setFinish(id, k); nk?.look(); frame(true, true); more(anchor) }}))),
@@ -169,6 +170,7 @@ export async function openSong(id, here = () => true) {
   // What the picking hand does in the version on screen. The chord sheet goes with the guitar part.
   const picking = () => (ui.view === 'finger' ? song.hands.finger : ui.view === 'chords' ? song.hands.main : song.hands[part])?.[ui.view === 'chords' ? 'full' : ui.level] || {strokes: [], styles: []}
   let sorted = [], maxd = 1
+  const open = new Set()                                // bars showing every note of a repeated strum
   let lines = new Map()
   const seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { lines.get(e.target)?.fill(); seen.unobserve(e.target) } }, {root: score, rootMargin: '900px 0px'})
   function draw() {
@@ -181,7 +183,7 @@ export async function openSong(id, here = () => true) {
       const last = {}
       for (const n of sorted) { n.off = n.t + Math.max(.12, Math.min(n.d, 1.5)); const q = last[n.string]; if (q) q.off = Math.min(q.off, n.t - .02); last[n.string] = n }
       const w = Math.max(320, score.clientWidth - 40)
-      sys = systems(song, N, {width: w, per: w < 560 ? 1 : ui.per, strokes: real && ui.level === 'full' ? picking().strokes : null, loop, showConf: real, concert: ui.concert})
+      sys = systems(song, N, {width: w, per: w < 560 ? 1 : ui.per, strokes: real && ui.level === 'full' ? picking().strokes : null, loop, showConf: real, concert: ui.concert, short: real && ui.level === 'full' && ui.strums !== 'all', open})
       if (!N.length) score.replaceChildren(h('p', {class: 'hint', style: 'padding:24px'}, 'No guitar was heard in this recording. Try the Fingerstyle or Chords view.'))
       else score.replaceChildren(...sys.map(s => s.svg))
       seen.disconnect(); lines = new Map(sys.map(s => [s.svg, s])); sys.forEach(s => seen.observe(s.svg))
@@ -362,6 +364,8 @@ export async function openSong(id, here = () => true) {
   // ---------- input ----------
   score.addEventListener('click', e => {
     const n = e.target.closest?.('.n'), c = e.target.closest?.('.chord'), b = e.target.closest?.('.hit'), st = e.target.closest?.('.sect')
+    const f = e.target.closest?.('[data-fold]')
+    if (f) { const k = +f.dataset.fold, y = score.scrollTop; open.has(k) ? open.delete(k) : open.add(k); draw(); score.scrollTop = y; return }
     if (n) { for (const s of sys) { const f = s.nodes.find(x => x.g === n); if (f) return fixNote(f.n, f.g) } }
     if (c) return fixChord(c.dataset.chord, c)
     if (st) { const inp = h('input', {type: 'text', value: st.textContent, 'aria-label': 'Section name'}); return popover(st, [h('h3', {}, 'Name this section'), inp, h('div', {class: 'foot'}, h('span'), h('button', {class: 'btn main', onclick: () => fix({kind: 'section', first: +st.dataset.sect, label: inp.value})}, 'Save'))]) }
