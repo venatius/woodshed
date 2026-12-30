@@ -148,6 +148,12 @@ h1,h2,h3,p{margin:0;font-weight:500}
 .sys .lyr{font-size:18px;fill:var(--ink2);transition:fill .12s linear}
 .sys .lyr.on{fill:var(--play)}
 .sys .n{cursor:pointer}
+.sys .beat{cursor:pointer}
+.sys .beat rect{fill:transparent}
+.sys .beat line{stroke:var(--ink3);stroke-width:2;stroke-linecap:round}
+.sys .beat:hover line{stroke:var(--ink)}
+.sys .beat.on line{stroke:var(--play);stroke-width:4}
+.sys .fold{font-size:13px;fill:var(--ink2);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .sys .n rect{fill:var(--sheet)}
 .sys .n text{font-size:18px;font-weight:600;text-anchor:middle;font-variant-numeric:tabular-nums}
 .sys .n.chd text{fill:color-mix(in srgb,var(--ink) 74%,var(--sheet));font-weight:500}
