@@ -38,12 +38,19 @@ export class Player {
       await this.node.addBuffers([g, g, none, none, none, none, none]); this.buffered = b.duration; this.ready = true; return
     }
     // Pieces go in one after another. Play works as soon as the place to start from is in, and the rest follows.
-    return new Promise((ok, no) => this.fill(id, q => { progress?.(q); if (!this.far()) { this.ready = true; ok() } }).catch(no))
+    return new Promise((ok, no) => {
+      // A piece that never arrives stops the filling there. Playing into the gap asks for it again.
+      this.refill = () => { this.refill = null; this.fill(id, q => { progress?.(q); if (!this.far()) { this.ready = true; ok() } }).catch(x => { this.refill = again; no(x); if (this.starting) this.lost() }) }
+      const again = this.refill; again()
+    })
   }
   async fill(id, step) {
-    const get = k => piece(id, k * PIECE, PIECE), ahead = [get(0)]
-    ahead[0].catch(() => {})
-    for (let k = 0; ; k++) {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const get = async k => { for (const ms of [700, 2500, 0]) try { return await piece(id, k * PIECE, PIECE) } catch (x) { if (!ms || this.shut) throw x; await wait(ms) } }
+    const from = this.next || 0, ahead = []; ahead[from] = get(from)
+    ahead[from].catch(() => {})
+    for (let k = from; ; k++) {
+      this.next = k
       const {chans, total} = await ahead[k]; ahead[k] = null
       if (this.shut) return
       this.duration = this.total = total
@@ -58,10 +65,13 @@ export class Player {
   /** Is the place to play from still on its way? */
   far() { return this.buffered < Math.min(this.total || 1e9, this.pos + 3) }
   // Play on from here as soon as the sound for it has arrived.
-  hold() {
+  hold(clicks) {
     this.hush(); this.node.stop(this.ctx.currentTime); this.playing = false; this.starting = true
-    this.reached = () => { if (this.far()) return; this.reached = null; if (this.starting) { this.starting = false; this.playing = true; this.jump() } }
+    this.reached = () => { if (this.far()) return; this.reached = null; if (this.starting) { this.starting = false; this.play(clicks) } }
+    this.refill?.()
   }
+  // The sound for this spot could not be fetched, even after trying again.
+  lost() { this.pause(); this.onlost?.() }
   volume(stem, v) {
     this.vol[stem] = v
     this.gain?.[stem]?.forEach(g => g.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.015))
@@ -89,7 +99,7 @@ export class Player {
     this.starting = true
     await this.ctx.resume()
     if (!this.starting) return                       // paused before it began
-    if (this.far()) return this.hold()
+    if (this.far()) return this.hold(clicks)
     this.starting = false
     let at = this.ctx.currentTime + 0.12
     if (clicks) {

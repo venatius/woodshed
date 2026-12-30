@@ -109,9 +109,10 @@ function system(song, byBar, strokeBy, first, last, W, per, sect, opt) {
     vis.forEach(n => { n.x = xb(k, n.slot / slots) })
     for (const n of vis) {
       const y = yS(n.string), unsure = n.conf < UNSURE && !n.fixed, fair = !unsure && n.conf < FAIR && !n.fixed
-      const label = n.tech === 'mute' && n.conf < 0.4 ? 'x' : unsure && !tight ? `(${n.fret})` : String(n.fret)
+      const slim = unsure && tight && dx >= (String(n.fret).length * .56 + .66) * 11 + 1      // brackets still fit, a little smaller
+      const label = n.tech === 'mute' && n.conf < 0.4 ? 'x' : unsure && (!tight || slim) ? `(${n.fret})` : String(n.fret)
       const snug = !tight && label.length * 10.5 + 5 > dx && vis.some(m => m !== n && m.string === n.string && Math.abs(m.x - n.x) < dx * 1.5)      // (16) beside another note
-      const size = snug ? Math.max(11, (dx - 3) / label.length / .56) : fs, w = tight || snug ? Math.min(dx - 1, label.length * size * .56 + 3) : label.length * 10.5 + 5
+      const size = slim ? 11 : snug ? Math.max(11, (dx - 3) / label.length / .56) : fs, w = tight || snug ? Math.min(dx - 1, label.length * size * .56 + 3) : label.length * 10.5 + 5
       const g = el('g', {class: 'n' + (unsure ? ' unsure' : fair ? ' fair' : n.role === 'chord' ? ' chd' : '') + (n.fixed ? ' fixed' : ''), 'data-id': n.id},
         el('rect', {x: n.x - w / 2, y: y - 10, width: w, height: 20, rx: 4}), el('text', {x: n.x, y: y + size * .34, style: tight || snug ? `font-size:${Math.min(18, size)}px` : null}, label))
       if (n.tech === 'bend') g.append(el('path', {class: 'mark', d: `M${n.x + w / 2} ${y - 2}q9 -1 10 -15m-3.5 4l3.5 -5l3.5 5`}), el('text', {class: 'tech', x: n.x + w / 2 + 11, y: y - 20, style: 'font-size:12px;font-weight:400'}, {1: '½', 2: 'full'}[n.bend] || '1½'))
