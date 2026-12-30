@@ -32,6 +32,9 @@ try {
   ok('sideways phone keeps moving', await js(`return document.querySelector('.sys .cur.on') && __ws.p.time !== ${a}`)); ok('sideways phone has Back and Loop', await js(`return ['.who a', '.dock .tog', '.tl'].every(q => document.querySelector(q)?.getBoundingClientRect().width > 20)`)); ok('sideways page fits', await js(wide))
   await size(390, 844, true); await sleep(500); ok('player fits a phone', await js(wide))
   await size(1440, 900); await sleep(300); for (const k of ['2', '3', 'e', '1', 'e']) { await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '${k}', bubbles: true}))`); await sleep(250) }
+  // A repeated strum is one line. Clicking it writes the bar out, and Shorten folds it again. Not every recording has one.
+  const fold = await js(`const b = document.querySelector('.beat'); if (!b) return null; const k = b.dataset.fold, count = () => document.querySelectorAll('.score .n').length, hit = q => document.querySelector(q)?.dispatchEvent(new MouseEvent('click', {bubbles: true})), wait = () => new Promise(r => setTimeout(r, 300)); const before = count(); hit('.beat'); await wait(); const opened = count(); hit('.fold[data-fold="' + k + '"]'); await wait(); return [before, opened, count()]`)
+  if (fold) ok('a repeated strum opens and folds', fold[1] > fold[0] && fold[2] === fold[0], fold.join(' > '))
   if (await js('return !window.WOODSHED_DEMO')) {
     // One piece of sound that never arrives must say so, and Play must fetch it again.
     await js(`const real = window.fetch; window.fetch = (u, ...a) => window.__cut && String(u).includes('/piece') && +new URL(u, location).searchParams.get('at') >= 36 ? Promise.resolve(new Response('', {status: 500})) : real(u, ...a); window.__cut = true; const h = location.hash; location.hash = '#/'; await new Promise(r => setTimeout(r, 900)); location.hash = h`)
